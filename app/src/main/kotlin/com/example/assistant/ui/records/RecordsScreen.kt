@@ -1,5 +1,10 @@
 package com.example.assistant.ui.records
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,9 +55,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +77,9 @@ import com.example.assistant.records.WorkRecord
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 工作记录列表（README §4.10）。
@@ -89,6 +100,26 @@ fun RecordsScreen(
   var showDeleteConfirm by remember { mutableStateOf(false) }
   var showExportPicker by remember { mutableStateOf(false) }
   var exportSelectedMode by remember { mutableStateOf(false) }
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val importLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) {
+        scope.launch {
+          val (name, bytes) =
+            withContext(Dispatchers.IO) {
+              val displayName = queryDisplayName(context, uri) ?: "工作记录.xlsx"
+              val content =
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                  }
+                  .getOrNull()
+              displayName to content
+            }
+          viewModel.importExcel(name, bytes ?: ByteArray(0))
+        }
+      }
+    }
 
   Column(modifier = Modifier.fillMaxSize()) {
     CenterAlignedTopAppBar(
@@ -117,8 +148,14 @@ fun RecordsScreen(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text("批量选择", style = MaterialTheme.typography.titleSmall)
+      TextButton(
+        onClick = { importLauncher.launch(OPEN_XLSX_MIME) },
+        enabled = !state.batchMode && !state.importBusy,
+        contentPadding = PaddingValues(horizontal = 4.dp),
+      ) { Text(if (state.importBusy) "导入中…" else "从 Excel 导入") }
       Spacer(Modifier.weight(1f))
+      Text("批量选择", style = MaterialTheme.typography.titleSmall)
+      Spacer(Modifier.width(8.dp))
       Switch(checked = state.batchMode, onCheckedChange = viewModel::setBatchMode)
     }
 
@@ -296,6 +333,82 @@ fun RecordsScreen(
         showExportPicker = false
       },
       onDismiss = { showExportPicker = false },
+    )
+  }
+
+  state.importPreview?.let { pending ->
+    val rows = pending.outcome.rows.size
+    val skipped = pending.outcome.skipped.size
+    AlertDialog(
+      onDismissRequest = viewModel::dismissImportPreview,
+      title = { Text("导入工作记录") },
+      text = {
+        Column {
+          Text(
+            "文件：${pending.fileName}",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+          )
+          Text("可导入 $rows 条，跳过 $skipped 条。")
+          Text(
+            "「替换全部」会先保存快照 records.before-import.json，" +
+              "再清空本地 ${state.records.size} 条。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = { viewModel.confirmImport(replace = true) },
+          enabled = rows > 0 && !state.importBusy,
+        ) {
+          Text("替换全部", color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = {
+        Row {
+          TextButton(
+            onClick = { viewModel.confirmImport(replace = false) },
+            enabled = rows > 0 && !state.importBusy,
+          ) { Text("合并") }
+          TextButton(onClick = viewModel::dismissImportPreview) { Text("取消") }
+        }
+      },
+    )
+  }
+
+  state.importError?.let { message ->
+    AlertDialog(
+      onDismissRequest = viewModel::dismissImportError,
+      title = { Text("导入失败") },
+      text = { Text(message) },
+      confirmButton = {
+        TextButton(onClick = viewModel::dismissImportError) { Text("知道了") }
+      },
+    )
+  }
+
+  state.importReport?.let { report ->
+    AlertDialog(
+      onDismissRequest = viewModel::dismissImportReport,
+      title = { Text(report.title) },
+      text = {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+          Text(report.message, style = MaterialTheme.typography.bodyMedium)
+          report.details.forEach { line ->
+            Text(
+              line,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = viewModel::dismissImportReport) { Text("知道了") }
+      },
     )
   }
 }
@@ -1008,3 +1121,17 @@ private fun CustomReasonDialog(onDismiss: () -> Unit, onConfirm: (String) -> Uni
     dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
   )
 }
+
+private fun queryDisplayName(context: Context, uri: Uri): String? =
+  context.contentResolver
+    .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+    ?.use { cursor ->
+      if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+
+private val OPEN_XLSX_MIME =
+  arrayOf(
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/zip",
+    "application/octet-stream",
+  )

@@ -8,6 +8,9 @@ import com.example.assistant.backup.RecordsBackupOutcome
 import com.example.assistant.backup.RecordsBackupService
 import com.example.assistant.backup.RecordsRestoreOutcome
 import com.example.assistant.data.records.ExportTemplateStore
+import com.example.assistant.data.records.FileImportSnapshotWriter
+import com.example.assistant.data.records.ImportSnapshotWriter
+import com.example.assistant.data.records.NoImportSnapshot
 import com.example.assistant.data.records.WorkRecordRepository
 import com.example.assistant.data.records.createExportTemplateStore
 import com.example.assistant.data.settings.createRecordSettingsStore
@@ -22,6 +25,7 @@ import com.example.assistant.records.RecordFilter
 import com.example.assistant.records.RecordReason
 import com.example.assistant.records.RecordSuggestions
 import com.example.assistant.records.RecordTotals
+import com.example.assistant.records.RecordWorkbookImporter
 import com.example.assistant.records.WorkRecord
 import com.example.assistant.records.ExportTemplate
 import com.example.assistant.records.ExportTemplates
@@ -49,6 +53,19 @@ data class RecordDraft(
   val error: String? = null,
 )
 
+/** 已解析、等待用户选择「替换全部 / 合并」的导入。 */
+data class PendingImport(
+  val fileName: String,
+  val outcome: RecordWorkbookImporter.Outcome,
+)
+
+/** 导入结束后的汇总弹窗内容。 */
+data class ImportReport(
+  val title: String,
+  val message: String,
+  val details: List<String> = emptyList(),
+)
+
 /** 工作记录页状态：全量记录、筛选后行、合计、下拉候选与编辑草稿。 */
 data class RecordsUiState(
   val loading: Boolean = true,
@@ -73,6 +90,10 @@ data class RecordsUiState(
   val backupConfigured: Boolean? = null,
   val backupBusy: Boolean = false,
   val backupMessage: String? = null,
+  val importBusy: Boolean = false,
+  val importPreview: PendingImport? = null,
+  val importError: String? = null,
+  val importReport: ImportReport? = null,
 ) {
   /** 当前筛选结果中真正被选中的行；批量导出/删除只作用于它。 */
   val selectedVisible: List<WorkRecord>
@@ -90,6 +111,7 @@ class RecordsViewModel(
   private val exporter: RecordExportSink,
   private val backup: RecordsBackup,
   private val templateStore: ExportTemplateStore,
+  private val snapshotWriter: ImportSnapshotWriter = NoImportSnapshot,
   private val today: () -> LocalDate = { LocalDate.now() },
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
@@ -246,6 +268,123 @@ class RecordsViewModel(
         )
       }
     }
+  }
+
+  // ---------------------------------------------------------------- Excel 导入
+
+  /** SAF 选完文件后调用：只在内存里解析，成功则弹出「替换全部 / 合并」。 */
+  fun importExcel(fileName: String, bytes: ByteArray) {
+    if (_state.value.importBusy) return
+    _state.update { it.copy(importBusy = true, importError = null, importReport = null) }
+    viewModelScope.launch {
+      when (val result = withContext(ioDispatcher) { RecordWorkbookImporter.import(bytes) }) {
+        is RecordWorkbookImporter.Result.Failure ->
+          _state.update { it.copy(importBusy = false, importError = result.message) }
+        is RecordWorkbookImporter.Result.Success ->
+          _state.update {
+            it.copy(importBusy = false, importPreview = PendingImport(fileName, result.outcome))
+          }
+      }
+    }
+  }
+
+  fun dismissImportPreview() {
+    _state.update { it.copy(importPreview = null) }
+  }
+
+  fun dismissImportError() {
+    _state.update { it.copy(importError = null) }
+  }
+
+  fun dismissImportReport() {
+    _state.update { it.copy(importReport = null) }
+  }
+
+  /**
+   * 替换 = 先写 `records.before-import.json` 快照，再事务清空 + 插入；
+   * 合并 = 追加（导出文件不带 id，行 id 由 Room 生成）。
+   * 没有任何可导入行时不动本地数据。
+   */
+  fun confirmImport(replace: Boolean) {
+    val pending = _state.value.importPreview ?: return
+    if (_state.value.importBusy) return
+    val rows = pending.outcome.rows
+    _state.update { it.copy(importPreview = null) }
+    if (rows.isEmpty()) {
+      _state.update {
+        it.copy(
+          importReport =
+            ImportReport(
+              title = "导入完成",
+              message = "成功 0 条，跳过 ${pending.outcome.skipped.size} 条",
+              details = importDetails(pending.outcome),
+            ),
+        )
+      }
+      return
+    }
+    val existing = _state.value.records
+    _state.update { it.copy(importBusy = true, importError = null) }
+    viewModelScope.launch {
+      val result =
+        runCatching {
+          withContext(ioDispatcher) {
+            if (replace) {
+              snapshotWriter.write(existing)
+              repository.replaceAll(rows.map(::toWorkRecord))
+            } else {
+              repository.addAll(rows.map(::toWorkRecord))
+            }
+          }
+        }
+      val records = runCatching { repository.getAll() }.getOrDefault(existing)
+      _state.update { current ->
+        current.copy(
+          importBusy = false,
+          records = records,
+          selectedIds = emptySet(),
+          importReport =
+            result.fold(
+              onSuccess = {
+                ImportReport(
+                  title = if (replace) "导入完成（替换全部）" else "导入完成（合并）",
+                  message = "成功 ${rows.size} 条，跳过 ${pending.outcome.skipped.size} 条",
+                  details = importDetails(pending.outcome),
+                )
+              },
+              onFailure = { error ->
+                ImportReport(
+                  title = "导入失败",
+                  message = "本地数据未改动：${error.message ?: error.javaClass.simpleName}",
+                )
+              },
+            ),
+        )
+      }
+      if (result.isSuccess) {
+        refreshOptions()
+        recompute()
+      }
+    }
+  }
+
+  private fun toWorkRecord(row: RecordWorkbookImporter.Row): WorkRecord =
+    WorkRecord(
+      date = row.date,
+      company = row.company,
+      location = row.location,
+      category = row.category,
+      reason = row.reason,
+      feeCents = row.feeCents,
+      note = row.note,
+    )
+
+  private fun importDetails(outcome: RecordWorkbookImporter.Outcome): List<String> {
+    val lines =
+      (outcome.skipped.map { "第 ${it.rowNumber} 行：${it.reason}" } + outcome.warnings)
+        .take(IMPORT_MESSAGE_LIMIT)
+    val hidden = outcome.skipped.size + outcome.warnings.size - lines.size
+    return if (hidden > 0) lines + "…还有 $hidden 条提示未显示" else lines
   }
 
   // ---------------------------------------------------------------- 批量选择
@@ -461,6 +600,8 @@ class RecordsViewModel(
     }
 
   companion object {
+    private const val IMPORT_MESSAGE_LIMIT = 20
+
     fun from(context: Context): RecordsViewModel {
       val appContext = context.applicationContext
       val repository = WorkRecordRepository.from(appContext)
@@ -473,6 +614,7 @@ class RecordsViewModel(
             settingsStore = createRecordSettingsStore(appContext),
           ),
         templateStore = createExportTemplateStore(appContext),
+        snapshotWriter = FileImportSnapshotWriter(appContext.filesDir),
       )
     }
   }

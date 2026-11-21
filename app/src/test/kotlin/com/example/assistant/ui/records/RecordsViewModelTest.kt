@@ -8,15 +8,21 @@ import com.example.assistant.data.records.WorkRecordDao
 import com.example.assistant.data.records.WorkRecordEntity
 import com.example.assistant.data.records.WorkRecordRepository
 import com.example.assistant.data.records.ExportTemplateStore
+import com.example.assistant.data.records.ImportSnapshotWriter
 import com.example.assistant.data.records.toEntity
+import com.example.assistant.export.XlsxCell
+import com.example.assistant.export.XlsxWriter
 import com.example.assistant.records.ExportTemplate
 import com.example.assistant.records.ExportTemplates
+import com.example.assistant.records.RecordExporter
+import com.example.assistant.records.RecordWorkbookImporter
 import com.example.assistant.records.RecordCategory
 import com.example.assistant.records.RecordDateMode
 import com.example.assistant.records.RecordExportSink
 import com.example.assistant.records.RecordReason
 import com.example.assistant.records.WorkRecord
 import java.io.File
+import java.math.BigDecimal
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -110,6 +116,14 @@ class RecordsViewModelTest {
     }
   }
 
+  private class FakeSnapshot : ImportSnapshotWriter {
+    var captured: List<WorkRecord>? = null
+
+    override fun write(records: List<WorkRecord>) {
+      captured = records
+    }
+  }
+
   private class FakeTemplateStore(
     var templates: List<ExportTemplate> = listOf(ExportTemplates.DEFAULT),
   ) : ExportTemplateStore {
@@ -153,15 +167,40 @@ class RecordsViewModelTest {
     dao: FakeDao,
     sink: FakeSink = FakeSink(),
     backup: RecordsBackup = UnconfiguredRecordsBackup,
+    snapshot: ImportSnapshotWriter = FakeSnapshot(),
   ) =
     RecordsViewModel(
       repository = WorkRecordRepository(dao),
       exporter = sink,
       backup = backup,
       templateStore = FakeTemplateStore(),
+      snapshotWriter = snapshot,
       today = { today },
       ioDispatcher = dispatcher,
     )
+
+  /** 生成一份和「工作记录」默认导出同样表头的 xlsx。 */
+  private fun importFile(vararg companies: String): ByteArray {
+    val file = File.createTempFile("record-import", ".xlsx")
+    return try {
+      val rows =
+        companies.map { company ->
+          listOf(
+            XlsxCell.DateCell(LocalDate.of(2026, 11, 1)),
+            XlsxCell.Text(company),
+            XlsxCell.Text("现场"),
+            XlsxCell.Text(RecordCategory.REPORT),
+            XlsxCell.Text(RecordReason.PHOTO),
+            XlsxCell.Money(BigDecimal("100.00")),
+            XlsxCell.Text(""),
+          )
+        }
+      XlsxWriter().write(file, "工作记录", RecordExporter.HEADERS, rows)
+      file.readBytes()
+    } finally {
+      file.delete()
+    }
+  }
 
   @Test
   fun `加载后按日期倒序并给出合计`() = runTest(dispatcher) {
@@ -450,5 +489,98 @@ class RecordsViewModelTest {
     advanceUntilIdle()
 
     assertEquals(setOf(1L), vm.state.value.selectedIds)
+  }
+  @Test
+  fun `替换导入先写快照再清空本地`() = runTest(dispatcher) {
+    val dao =
+      FakeDao(listOf(record(1, LocalDate.of(2026, 1, 1), company = "旧公司").toEntity()))
+    val snapshot = FakeSnapshot()
+    val vm = viewModel(dao, snapshot = snapshot)
+    advanceUntilIdle()
+
+    vm.importExcel("工作记录.xlsx", importFile("新一", "新二"))
+    advanceUntilIdle()
+    assertNotNull(vm.state.value.importPreview)
+
+    vm.confirmImport(replace = true)
+    advanceUntilIdle()
+
+    assertEquals(listOf("新一", "新二"), dao.rows.map { it.company }.sorted())
+    assertEquals(listOf("旧公司"), snapshot.captured?.map { it.company })
+    assertEquals("成功 2 条，跳过 0 条", vm.state.value.importReport?.message)
+    assertNull(vm.state.value.importPreview)
+    assertEquals(2, vm.state.value.records.size)
+  }
+
+  @Test
+  fun `合并导入追加且不写快照`() = runTest(dispatcher) {
+    val dao =
+      FakeDao(listOf(record(1, LocalDate.of(2026, 1, 1), company = "旧公司").toEntity()))
+    val snapshot = FakeSnapshot()
+    val vm = viewModel(dao, snapshot = snapshot)
+    advanceUntilIdle()
+
+    vm.importExcel("工作记录.xlsx", importFile("新一"))
+    advanceUntilIdle()
+    vm.confirmImport(replace = false)
+    advanceUntilIdle()
+
+    assertEquals(listOf("新一", "旧公司"), dao.rows.map { it.company }.sorted())
+    assertNull(snapshot.captured)
+    assertEquals("成功 1 条，跳过 0 条", vm.state.value.importReport?.message)
+  }
+
+  @Test
+  fun `不是工作记录的文件给出明确错误`() = runTest(dispatcher) {
+    val dao = FakeDao()
+    val vm = viewModel(dao)
+    advanceUntilIdle()
+
+    vm.importExcel("随便.xlsx", "not an excel".toByteArray())
+    advanceUntilIdle()
+
+    assertEquals(RecordWorkbookImporter.NOT_RECORD_FILE, vm.state.value.importError)
+    assertNull(vm.state.value.importPreview)
+    assertTrue(dao.rows.isEmpty())
+  }
+
+  @Test
+  fun `没有可导入行时替换不动本地数据`() = runTest(dispatcher) {
+    val dao =
+      FakeDao(listOf(record(1, LocalDate.of(2026, 1, 1), company = "旧公司").toEntity()))
+    val snapshot = FakeSnapshot()
+    val vm = viewModel(dao, snapshot = snapshot)
+    advanceUntilIdle()
+
+    vm.importExcel("工作记录.xlsx", brokenDateFile())
+    advanceUntilIdle()
+    assertEquals(0, vm.state.value.importPreview?.outcome?.rows?.size)
+
+    vm.confirmImport(replace = true)
+    advanceUntilIdle()
+
+    assertEquals(1, dao.rows.size)
+    assertNull(snapshot.captured)
+    assertEquals("成功 0 条，跳过 1 条", vm.state.value.importReport?.message)
+  }
+
+  private fun brokenDateFile(): ByteArray {
+    val file = File.createTempFile("record-import-bad", ".xlsx")
+    return try {
+      val row =
+        listOf(
+          XlsxCell.Text("2026-99-99"),
+          XlsxCell.Text("坏日期公司"),
+          XlsxCell.Text("现场"),
+          XlsxCell.Text(RecordCategory.REPORT),
+          XlsxCell.Text(RecordReason.PHOTO),
+          XlsxCell.Money(BigDecimal("1.00")),
+          XlsxCell.Text(""),
+        )
+      XlsxWriter().write(file, "工作记录", RecordExporter.HEADERS, listOf(row))
+      file.readBytes()
+    } finally {
+      file.delete()
+    }
   }
 }

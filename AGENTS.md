@@ -78,7 +78,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 47 套件 / 275 例，8 例 @Ignore，实际执行 267 例）
+# JVM 单测（全量，当前 48 套件 / 290 例，8 例 @Ignore，实际执行 282 例）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -131,6 +131,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | `ExportTemplatesDeviceTest` | `assistant.templates` | 新建/编辑/删除模板、模板导出、DataStore 重开 |
 | `ImportedTemplateExportDeviceTest` | `assistant.templates.import` | SAF 导入保存后的模板导出 5 条 |
 | `ExportTemplatesScreenUiTest` | `assistant.templates.ui` | 模板列表 → 新建 → 新增列弹窗 |
+| `RecordsImportDeviceTest` | `assistant.records.import` | 导出 5 条 → 删本地 → 导入（替换）→ 逐字段比对 + 快照 + 乱序表头 + 非工作记录报错 |
 
 - Git Bash 传设备路径（`/sdcard/...`）前加 `MSYS_NO_PATHCONV=1`，否则被改写成 Windows 路径。
 - `local.properties` 存 `sdk.dir` 与 `wechat.appId`，不入库；`wechat.appId` 可空（微信通道禁用，其余正常）。
@@ -189,7 +190,26 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 导入只做内存转换，不写 Room、不改 PDF/OFD/XML；日期/项目/金额读不出保持 null，不填今天、不当 0。
 - Room 的 `upsertAll` **不是 REPLACE**：先查 key 是否存在，存在就跳过。种类/备注允许用户编辑，再次分享同一张票不能把用户值覆盖回解析结果。
 
-## 当前进度（第二十二轮：Excel 导入模板 + 系统分享面板）
+## 工作记录 Excel 导入规则（第二十三轮定稿）
+
+- 只认第一行表头的内置七字段 label，精确匹配；不改列顺序也能导，缺列按 null/默认值，多余列忽略。
+- 不猜关键词、不扫前 12 行、不读模板列标题；表头一个内置 label 都没有就拒绝，不尝试“修正”。
+- 替换前必须写 `records.before-import.json` 快照；替换用 `@Transaction` 清空 + 插入，失败回滚；可导入行为空时禁止清空本地。
+- 合并只追加：导出文件没有 id 列，行 id 由 Room 生成；不要为了“按 id 去重”去改导出格式。
+- `.xls` 与加密工作簿按 OLE 头（`D0 CF 11 E0`）拒绝，不能当普通 zip 解析。
+
+## 当前进度（第二十三轮：工作记录 Excel 导入）
+
+- 入口：工作记录页「批量选择」行左侧「从 Excel 导入」，SAF `OpenDocument` 选 `.xlsx`；读到的 bytes 交给纯 Kotlin 的 `RecordWorkbookImporter`，解析成功才弹「替换全部 / 合并」。
+- 格式：只认第一行表头里内置七字段的 label（日期 / 企业名称 / 地点 / 报告类别 / 事由 / 费用 / 备注），**精确匹配**；列顺序任意、缺列允许（缺的按 null 或默认值）、多余列忽略；不猜关键词、不扫前 12 行。一个内置 label 都没有 → 「不是工作记录的导出文件」。
+- 行规则：日期接受 Excel 序列号与 `yyyy-MM-dd` / `yyyy/M/d`，空白按 null，非空解析不出 → 跳过并报行号；企业名称与地点都空 → 跳过；费用空白按 0，非数字按 0 并提示；任一单元格为「合计」或 `共 N 条` 的行静默跳过；提示最多显示 20 条。
+- 替换：先把当前全部记录写成 `filesDir/records.before-import.json`（与 OSS `records.json` 同一 payload），再 `WorkRecordDao.replaceAll`（`@Transaction` 清空 + 插入，失败回滚）。没有任何可导入行时不动本地数据，避免清空。
+- 合并：`WorkRecordRepository.addAll` 追加；导出文件不含 id 列（表头只有七字段），导入行 id 由 Room 生成，因此合并不会按 id 跳过任何行——需要“同 id 跳过”时必须先让导出文件带 id 列，留待后续决策。
+- 拒绝：`.xls` 与加密工作簿都是 OLE 复合文档（`D0 CF 11 E0`）→「不支持 .xls 或加密工作簿，请另存为未加密的 .xlsx」；表头不匹配 →「不是工作记录的导出文件」。
+- 测试：JVM **48 套件 / 290 例**（8 @Ignore，282 执行，0 失败）；新增 `RecordWorkbookImporterTest` 11、`RecordsViewModelTest` 4；真机 `RecordsImportDeviceTest -e assistant.records.import true`（导出 5 → 删本地 → 导入 → 逐字段比对 + 快照存在 + 乱序表头 + 非工作记录报错），`RecordsScreenUiTest` 增加入口断言。
+- 本轮不做：模板导入、报销、发票模块。
+
+### 第二十二轮：Excel 导入模板 + 系统分享面板
 
 - Excel 导入：`ExportTemplateImporter` 只读第一张表第一行表头；支持 inlineStr 与 sharedStrings，工作表按 workbook.xml + rels 定位；`序号` → AUTO_NUMBER，内置七字段的 label/id → FIELD，其余非空表头 → DEFAULT（默认值为空、保留表头）；模板名取文件名去掉扩展名；只生成编辑器草稿，不写 DataStore。
 - UI：模板列表标题栏新增「从 Excel 导入」，SAF `OpenDocument` 选 `.xlsx`；导入后进入「新建模板」编辑页，保存才落库。未知表头会提示「N 个未知表头按空默认值列导入」。

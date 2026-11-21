@@ -86,6 +86,7 @@ class RecordsScreenUiTest {
     compose.waitUntil(timeoutMillis = 10_000) { vm.state.value.visible.size == 2 }
     compose.waitForIdle()
 
+    compose.onNodeWithText("从 Excel 导入").assertIsDisplayed()
     compose.onNodeWithText("合计 · 共 2 条 · ¥1300.00").assertIsDisplayed()
     compose.onNodeWithText("甲公司").assertIsDisplayed()
     Log.i(TAG, "list rendered rows=${vm.state.value.visible.size}")

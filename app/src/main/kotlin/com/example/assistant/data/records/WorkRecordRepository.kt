@@ -16,6 +16,13 @@ class WorkRecordRepository(private val dao: WorkRecordDao) {
   /** 返回新行 id。 */
   suspend fun add(record: WorkRecord): Long = dao.insert(record.copy(id = 0L).toEntity())
 
+  /** 批量追加（导入合并）；id 由 Room 生成。 */
+  suspend fun addAll(records: List<WorkRecord>): Int {
+    if (records.isEmpty()) return 0
+    dao.insertAll(records.map { it.copy(id = 0L).toEntity() })
+    return records.size
+  }
+
   /** 整行写回（编辑弹窗保存）；返回是否命中。 */
   suspend fun update(record: WorkRecord): Boolean = dao.update(record.toEntity()) > 0
 
