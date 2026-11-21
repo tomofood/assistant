@@ -198,7 +198,17 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 合并去重：日期 + 企业 + 地点 + 类别 + 事由 + 费用 + 备注七字段完全相同视为重复并跳过，任一项不同保留；文件无 id 列，不要为了“按 id 去重”去改导出格式。
 - `.xls` 与加密工作簿按 OLE 头（`D0 CF 11 E0`）拒绝，不能当普通 zip 解析。
 
-## 当前进度（第二十三轮：工作记录 Excel 导入）
+## 当前进度（第二十四轮：收尾验证）
+
+- 设置页（真机，用设备已存凭据走同一条保存路径）：IMAP `验证通过，凭据已加密保存`（4***@qq.com）；OSS 探针 `连接成功（写入探针并删除），配置已保存`（endpoint / bucket / prefix=workload）。
+- 发票扫描：`-e limit 100 -e from 2026-06-01 -e to 2026-07-31` → 两遍均 **19 UID / 45 附件 / 35 张**，第二遍 45/45 复用，0 失败。全量收件箱（不带 from/to）当前是 **73 UID / 109 附件 / 89 张**——45/35 是区间基线，不是收件箱总量，扫描类测试必须带日期区间。
+- 临时文件生命周期：89 张 / 71 个解压 ZIP → `发票-共89张.zip` 3,474,928 字节 → 分享 SYSTEM accepted（AppID 未配置）→ endRun 后 invoices=0、extracted=0、archives=1、exports=1 → 95 秒后 ZIP 已删 → 冷启动 prune deleted=1，exports 哨兵仍在。
+- 真实 OSS：34 张 → 三键 `workload/reimbursements.json`、`backups/reimbursements-20261122-074249.json`、`reimbursements-manifest.json`；latest 7,762 字节；清库后恢复 34 条，逐字段校验通过（keys=34）。
+- 回归：`RegressionSampleDeviceTest` 2 例通过（CMap 冲突取 582.00、NUL 分隔取 106.00）；`InvoiceScannerDeviceTest` 通过（见上条）。
+- AGENTS 一致性：grep `fluwx` / `enough_mail` / `provider` / `工作量统计` —— 前两个 0 命中；`provider` 仅第 394 行 `FileProvider`（Android 原生）；`工作量统计` 仅第 257 行历史改名记录。无过时引用，无需改。
+- 本轮只验证，未改业务代码；未发现功能缺陷。
+
+### 第二十三轮：工作记录 Excel 导入
 
 - 入口：工作记录页「批量选择」行左侧「从 Excel 导入」，SAF `OpenDocument` 选 `.xlsx`；读到的 bytes 交给纯 Kotlin 的 `RecordWorkbookImporter`，解析成功才弹「替换全部 / 合并」。
 - 格式：只认第一行表头里内置七字段的 label（日期 / 企业名称 / 地点 / 报告类别 / 事由 / 费用 / 备注），**精确匹配**；列顺序任意、缺列允许（缺的按 null 或默认值）、多余列忽略；不猜关键词、不扫前 12 行。一个内置 label 都没有 → 「不是工作记录的导出文件」。
