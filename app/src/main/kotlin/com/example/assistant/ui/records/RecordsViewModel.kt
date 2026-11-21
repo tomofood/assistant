@@ -326,6 +326,8 @@ class RecordsViewModel(
     val existing = _state.value.records
     _state.update { it.copy(importBusy = true, importError = null) }
     viewModelScope.launch {
+      var added = rows.size
+      var duplicates: List<Int> = emptyList()
       val result =
         runCatching {
           withContext(ioDispatcher) {
@@ -334,7 +336,12 @@ class RecordsViewModel(
               snapshotWriter.write(repository.getAll())
               repository.replaceAll(rows.map(::toWorkRecord))
             } else {
-              repository.addAll(rows.map(::toWorkRecord))
+              // 合并去重：七字段内容完全相同才算重复，任一项不同都保留。
+              val seen = repository.getAll().map(::mergeKey).toMutableSet()
+              val fresh = rows.filter { row -> seen.add(mergeKey(row)) }
+              duplicates = rows.filterNot { it in fresh }.map { it.rowNumber }
+              repository.addAll(fresh.map(::toWorkRecord))
+              added = fresh.size
             }
           }
         }
@@ -349,8 +356,13 @@ class RecordsViewModel(
               onSuccess = {
                 ImportReport(
                   title = if (replace) "导入完成（替换全部）" else "导入完成（合并）",
-                  message = "成功 ${rows.size} 条，跳过 ${pending.outcome.skipped.size} 条",
-                  details = importDetails(pending.outcome),
+                  message =
+                    "成功 $added 条，跳过 ${pending.outcome.skipped.size + duplicates.size} 条",
+                  details =
+                    importDetails(
+                      pending.outcome,
+                      duplicates.map { "第 $it 行：与已有记录七字段完全相同，跳过" },
+                    ),
                 )
               },
               onFailure = { error ->
@@ -380,13 +392,47 @@ class RecordsViewModel(
       note = row.note,
     )
 
-  private fun importDetails(outcome: RecordWorkbookImporter.Outcome): List<String> {
-    val lines =
-      (outcome.skipped.map { "第 ${it.rowNumber} 行：${it.reason}" } + outcome.warnings)
-        .take(IMPORT_MESSAGE_LIMIT)
-    val hidden = outcome.skipped.size + outcome.warnings.size - lines.size
+  private fun importDetails(
+    outcome: RecordWorkbookImporter.Outcome,
+    extra: List<String> = emptyList(),
+  ): List<String> {
+    val all = outcome.skipped.map { "第 ${it.rowNumber} 行：${it.reason}" } + outcome.warnings + extra
+    val lines = all.take(IMPORT_MESSAGE_LIMIT)
+    val hidden = all.size - lines.size
     return if (hidden > 0) lines + "…还有 $hidden 条提示未显示" else lines
   }
+
+  private data class MergeKey(
+    val date: LocalDate?,
+    val company: String,
+    val location: String,
+    val category: String,
+    val reason: String,
+    val feeCents: Int,
+    val note: String,
+  )
+
+  private fun mergeKey(record: WorkRecord): MergeKey =
+    MergeKey(
+      record.date,
+      record.company,
+      record.location,
+      record.category,
+      record.reason,
+      record.feeCents,
+      record.note,
+    )
+
+  private fun mergeKey(row: RecordWorkbookImporter.Row): MergeKey =
+    MergeKey(
+      row.date,
+      row.company,
+      row.location,
+      row.category,
+      row.reason,
+      row.feeCents,
+      row.note,
+    )
 
   // ---------------------------------------------------------------- 批量选择
 

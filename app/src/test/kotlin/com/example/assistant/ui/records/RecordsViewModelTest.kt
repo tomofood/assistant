@@ -531,6 +531,31 @@ class RecordsViewModelTest {
   }
 
   @Test
+  fun `合并按七字段内容去重并跳过批内重复`() = runTest(dispatcher) {
+    val dao =
+      FakeDao(
+        listOf(
+          record(1, LocalDate.of(2026, 11, 1), company = "甲公司", feeCents = 10000).toEntity()
+        )
+      )
+    val vm = viewModel(dao)
+    advanceUntilIdle()
+
+    // 第 2 行与已有记录完全相同；第 3、4 行彼此相同但备注不同。
+    vm.importExcel("工作记录.xlsx", importFileWithNotes("", "改过备注", "改过备注"))
+    advanceUntilIdle()
+    vm.confirmImport(replace = false)
+    advanceUntilIdle()
+
+    assertEquals(2, dao.rows.size)
+    assertEquals(listOf("甲公司", "甲公司"), dao.rows.map { it.company })
+    assertEquals(listOf("", "改过备注"), dao.rows.map { it.note }.sorted())
+    val report = vm.state.value.importReport!!
+    assertEquals("成功 1 条，跳过 2 条", report.message)
+    assertTrue(report.details.any { it.contains("七字段完全相同") })
+  }
+
+  @Test
   fun `不是工作记录的文件给出明确错误`() = runTest(dispatcher) {
     val dao = FakeDao()
     val vm = viewModel(dao)
@@ -562,6 +587,29 @@ class RecordsViewModelTest {
     assertEquals(1, dao.rows.size)
     assertNull(snapshot.captured)
     assertEquals("成功 0 条，跳过 1 条", vm.state.value.importReport?.message)
+  }
+
+  /** 同一企业、仅备注不同的若干行。 */
+  private fun importFileWithNotes(vararg notes: String): ByteArray {
+    val file = File.createTempFile("record-import-notes", ".xlsx")
+    return try {
+      val rows =
+        notes.map { note ->
+          listOf(
+            XlsxCell.DateCell(LocalDate.of(2026, 11, 1)),
+            XlsxCell.Text("甲公司"),
+            XlsxCell.Text("现场"),
+            XlsxCell.Text(RecordCategory.REPORT),
+            XlsxCell.Text(RecordReason.PHOTO),
+            XlsxCell.Money(BigDecimal("100.00")),
+            XlsxCell.Text(note),
+          )
+        }
+      XlsxWriter().write(file, "工作记录", RecordExporter.HEADERS, rows)
+      file.readBytes()
+    } finally {
+      file.delete()
+    }
   }
 
   private fun brokenDateFile(): ByteArray {

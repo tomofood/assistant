@@ -357,6 +357,11 @@ fun RecordsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          Text(
+            "「合并」保留现有记录，七字段完全相同的行跳过。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       },
       confirmButton = {

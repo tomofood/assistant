@@ -78,7 +78,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 48 套件 / 290 例，8 例 @Ignore，实际执行 282 例）
+# JVM 单测（全量，当前 48 套件 / 291 例，8 例 @Ignore，实际执行 283 例）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -195,7 +195,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 只认第一行表头的内置七字段 label，精确匹配；不改列顺序也能导，缺列按 null/默认值，多余列忽略。
 - 不猜关键词、不扫前 12 行、不读模板列标题；表头一个内置 label 都没有就拒绝，不尝试“修正”。
 - 替换前必须写 `records.before-import.json` 快照；替换用 `@Transaction` 清空 + 插入，失败回滚；可导入行为空时禁止清空本地。
-- 合并只追加：导出文件没有 id 列，行 id 由 Room 生成；不要为了“按 id 去重”去改导出格式。
+- 合并去重：日期 + 企业 + 地点 + 类别 + 事由 + 费用 + 备注七字段完全相同视为重复并跳过，任一项不同保留；文件无 id 列，不要为了“按 id 去重”去改导出格式。
 - `.xls` 与加密工作簿按 OLE 头（`D0 CF 11 E0`）拒绝，不能当普通 zip 解析。
 
 ## 当前进度（第二十三轮：工作记录 Excel 导入）
@@ -204,9 +204,9 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 格式：只认第一行表头里内置七字段的 label（日期 / 企业名称 / 地点 / 报告类别 / 事由 / 费用 / 备注），**精确匹配**；列顺序任意、缺列允许（缺的按 null 或默认值）、多余列忽略；不猜关键词、不扫前 12 行。一个内置 label 都没有 → 「不是工作记录的导出文件」。
 - 行规则：日期接受 Excel 序列号与 `yyyy-MM-dd` / `yyyy/M/d`，空白按 null，非空解析不出 → 跳过并报行号；企业名称与地点都空 → 跳过；费用空白按 0，非数字按 0 并提示；任一单元格为「合计」或 `共 N 条` 的行静默跳过；提示最多显示 20 条。
 - 替换：先把当前全部记录写成 `filesDir/records.before-import.json`（与 OSS `records.json` 同一 payload），再 `WorkRecordDao.replaceAll`（`@Transaction` 清空 + 插入，失败回滚）。没有任何可导入行时不动本地数据，避免清空。
-- 合并：`WorkRecordRepository.addAll` 追加；导出文件不含 id 列（表头只有七字段），导入行 id 由 Room 生成，因此合并不会按 id 跳过任何行——需要“同 id 跳过”时必须先让导出文件带 id 列，留待后续决策。
+- 合并去重口径：**日期 + 企业 + 地点 + 类别 + 事由 + 费用 + 备注七字段内容完全相同视为重复并跳过，任一项不同就保留**；导出文件没有 id 列，行 id 由 Room 生成。合并只与 Room 现有记录比对，批内重复也跳过。
 - 拒绝：`.xls` 与加密工作簿都是 OLE 复合文档（`D0 CF 11 E0`）→「不支持 .xls 或加密工作簿，请另存为未加密的 .xlsx」；表头不匹配 →「不是工作记录的导出文件」。
-- 测试：JVM **48 套件 / 290 例**（8 @Ignore，282 执行，0 失败）；新增 `RecordWorkbookImporterTest` 11、`RecordsViewModelTest` 4；真机 `RecordsImportDeviceTest -e assistant.records.import true` 通过（HUAWEI ELE-AL00）：导出 5 条 `工作记录.xlsx` 2,897 字节 → 清库 → 替换导入 5 条，七字段与原始数据一致，`records.before-import.json` 665 字节（当时 0 条）→ 乱序表头（费用/日期/企业名称/备注/地点/报告类别/事由）正确匹配 → 非工作记录文件报「不是工作记录的导出文件」。`RecordsScreenUiTest -e assistant.records.ui true` 通过（含「从 Excel 导入」入口）。
+- 测试：JVM **48 套件 / 291 例**（8 @Ignore，283 执行，0 失败）；新增 `RecordWorkbookImporterTest` 11、`RecordsViewModelTest` 5（含合并去重）；真机 `RecordsImportDeviceTest -e assistant.records.import true` 通过（HUAWEI ELE-AL00）：导出 5 条 `工作记录.xlsx` 2,897 字节 → 清库 → 替换导入 5 条，七字段与原始数据一致，`records.before-import.json` 665 字节（当时 0 条）→ 乱序表头（费用/日期/企业名称/备注/地点/报告类别/事由）正确匹配 → 非工作记录文件报「不是工作记录的导出文件」。`RecordsScreenUiTest -e assistant.records.ui true` 通过（含「从 Excel 导入」入口）。
 - 本轮不做：模板导入、报销、发票模块。
 
 ### 第二十二轮：Excel 导入模板 + 系统分享面板
