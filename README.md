@@ -6,7 +6,7 @@
 | --- | --- |
 | **发票管理** | QQ 邮箱 IMAP → 筛发票邮件 → 下载附件 → 打包 ZIP → 优先微信会话，失败回退系统分享 |
 | **报销统计** | 确认分享后自动导入发票（日期/项目/金额/种类），Excel 导入导出、按文件名去重、底部合计 |
-| **工作量统计** | 登记日期/企业/地点/类别/事由/费用；筛选排序、末行合计、Excel 导出、自己的 OSS 备份 |
+| **工作记录** | 登记日期/企业/地点/类别/事由/费用；筛选排序、末行合计、Excel 导出、自己的 OSS 备份 |
 
 底线：密钥不硬编码、异常可恢复、隐私合规。
 
@@ -156,7 +156,7 @@ ZIP>25MB / AppID 未配 / 微信未装或旧 / `registerApi` 失败 / `share()` 
 
 `flutter_secure_storage` 11.x（`storageNamespace: 'invoice_mailer'`，AES-GCM + RSA-OAEP，`resetOnError: true`）；写密钥库后清内存副本；`maskSecret()` 只报长度、`maskEmail()` 变 `zh***@qq.com`；微信 AppID 走 `--dart-define`；**先验服务器再写密钥库**（打错不覆盖可用凭据）；`allowBackup="false"`。
 
-### 4.10 工作量统计
+### 4.10 工作记录
 
 | 字段 | 类型 | 显示 | 默认 | 筛选 | 排序 |
 | --- | --- | --- | --- | --- | --- |
@@ -243,7 +243,7 @@ Android 用 Room（`workbench.db`）的 `records` 表；Dart 侧 `RecordStore` �
 
 ### 4.11 报销统计
 
-第三个模块，位于底栏**中间**（发票管理 / 报销统计 / 工作量统计，默认仍落发票管理）。一句话：发票分享确认后自动进这里，做一份可编辑种类/备注、可导出报销的台账。
+第三个模块，位于底栏**中间**（发票管理 / 报销统计 / 工作记录，默认仍落发票管理）。一句话：发票分享确认后自动进这里，做一份可编辑种类/备注、可导出报销的台账。
 
 | 字段 | 类型 | 显示 | 编辑 | 筛选 | 排序 |
 | --- | --- | --- | --- | --- | --- |
@@ -262,7 +262,7 @@ Android 用 Room（`workbench.db`）的 `records` 表；Dart 侧 `RecordStore` �
 - **日期单行显示**：报销行只存一个 `date`，取发票自带的可解析日期——`InvoicePreview.displayDate = travelDate ?? invoiceDate`，即能解析出乘车/出行日期就用它（12306 车票、滴滴等），否则用开票日期；表格仍是单行日期值，不加标签行。
 - **编辑弹窗显示所有字段**：点行弹窗列出发票文件名/日期/项目/金额/种类/备注，只有种类与备注有输入控件（其余只读展示，不写"其他字段来自…"那种提示）；未识别的日期/金额显示「未识别」。备注是单行，与种类下拉等高，两者之间留固定 16px 间距。
 - **底部与导出同源**：和统计模块一样，`ReimbursementController._visible` 是表格、合计、导出的唯一来源。**底部统计压成一行**：`合计 · 共 N 张 · ¥X`（选择时 `已选 · N / M 张 · ¥X`，随勾选实时变），筛选中额外挂「已筛选」徽章；金额右对齐吃满剩余宽度。`导出所选`按表格顺序写文件。导出列固定七列（发票文件名 / 发票号码 / 日期 / 项目 / 金额 / 种类 / 备注），日期是序列号、金额是真数字（sheets 可排序求和）。
-- **云备份（只备份 + 恢复，无回退）**：AppBar 云朵按钮打开 `reimbursement_backup_sheet.dart`，配置复用工作量统计的 `record_settings`（endpoint/bucket/prefix/keyId + 系统密钥库的 secret），本页不提供配置编辑，未配置时提示去统计模块填。**对象键与工作量统计完全隔离**：`reimbursements.json`、`reimbursements-manifest.json`、`backups/reimbursements-<stamp>.json`（统计模块是 `records-*`），两套数据共存一个 Bucket 互不覆盖（测试 `reimbursement_backup_test.dart` 钉死这一点）。恢复前弹确认，会替换本地全部报销行；不提供「回退上次恢复」。实现是独立的 `ReimbursementBackupService`，只复用 `BackupSnapshot`/`BackupManifest` 数据类型。
+- **云备份（只备份 + 恢复，无回退）**：AppBar 云朵按钮打开 `reimbursement_backup_sheet.dart`，配置复用工作记录的 `record_settings`（endpoint/bucket/prefix/keyId + 系统密钥库的 secret），本页不提供配置编辑，未配置时提示去统计模块填。**对象键与工作记录完全隔离**：`reimbursements.json`、`reimbursements-manifest.json`、`backups/reimbursements-<stamp>.json`（统计模块是 `records-*`），两套数据共存一个 Bucket 互不覆盖（测试 `reimbursement_backup_test.dart` 钉死这一点）。恢复前弹确认，会替换本地全部报销行；不提供「回退上次恢复」。实现是独立的 `ReimbursementBackupService`，只复用 `BackupSnapshot`/`BackupManifest` 数据类型。
 - **Excel 导入**：复用 `XlsxReader`，前 12 行探测表头、关键词猜映射后**摊开给用户逐列改**（列名不同也能对应），按发票号码（读不出时按文件名）去重；缺日期或缺文件名的行跳过并报行号。`.xls`/加密表明确拒绝。
 - **存储**：和统计共用 `workbench.db`，但走 Room 新增的**通用 `documents` 表**（`name` + `json`，v1→v2 带 migration，不碰 records/settings 两张表）；Dart 文档 `{version, updatedAt, categories, records}` 原样存一个键 `reimbursements`。非 Android 回退 `LocalJsonStore`。新增数据集不必再改 Kotlin schema。
 

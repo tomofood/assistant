@@ -111,7 +111,7 @@ class InvoiceBundleDeviceTest {
         )
         assertTrue(
           "被拦下时不能写任何字段",
-          session.retained.first { it.stableId == next.stableId }.seller == null,
+          session.retained.first { it.stableId == next.stableId }.seller == next.seller,
         )
       }
 
@@ -123,7 +123,8 @@ class InvoiceBundleDeviceTest {
         continue
       }
 
-      val seller = sellerFor(next)
+      // 优先用 PDF 解析出的销售方；只有 PDF 取不到时才用脚本值。
+      val seller = next.seller ?: sellerFor(next)
       // catering 第一张顺便验证「用户手动改金额」：48.00 → 48.50。
       val editedAmount =
         if (label == "catering" && dialogs == 1) next.amountCents?.plus(50) else next.amountCents
@@ -247,16 +248,18 @@ class InvoiceBundleDeviceTest {
           contentHash = file.parentFile?.name.orEmpty(),
           fileName = file.name,
           invoiceNumber = number.invoiceNumber,
-          seller = null,
+          seller = summary.seller,
           project = parser.resolveProject(text, digitalInvoice = false),
           displayDate = summary.displayDate,
           amountCents = summary.amountCents,
           amountSource = summary.amountSource,
+          sellerSource = summary.sellerSource,
         )
       Log.i(
         TAG,
         "catering parse file=${file.name} number=${invoice.invoiceNumber} date=${invoice.displayDate} " +
-          "amount=${invoice.amountCents} source=${invoice.amountSource} project=${invoice.project}",
+          "amount=${invoice.amountCents} source=${invoice.amountSource} project=${invoice.project} " +
+          "seller=${invoice.seller} sellerSource=${invoice.sellerSource}",
       )
       invoice
     }

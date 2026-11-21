@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- InvoiceBundler 的最终 ZIP 落在 files/archives/ -->
+    <files-path name="archives" path="archives/" />
+</paths>

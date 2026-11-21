@@ -1,5 +1,6 @@
 package com.example.assistant.mail
 
+import android.util.Log
 import com.example.assistant.invoice.DownloadedAttachment
 import com.example.assistant.invoice.FileNameSanitizer
 import com.example.assistant.invoice.sha256Prefix16
@@ -34,7 +35,8 @@ internal data class DownloadIndexEntry(
  * - `invoices/.downloads/<hash>/`：下载暂存；先按 `UID:附件序号` 占位，
  *   算完哈希后重命名为哈希目录；
  * - `extracted/<zip哈希>/`：ZIP 解压；
- * - `archives/`：最终打包阶段预留。
+ * - `archives/`：最终 ZIP，成功分享后延迟 90 秒删（[ArchiveRetention]）；
+ * - `exports/`：统计模块用户数据，**永远不碰**（本类只声明，不清理）。
  */
 internal class DownloadWorkspace(private val rootDir: File) {
   val invoicesDir = File(rootDir, "invoices")
@@ -44,11 +46,38 @@ internal class DownloadWorkspace(private val rootDir: File) {
 
   private val indexFile = File(downloadsDir, "index.json")
 
+  /**
+   * 开始新一轮：清掉上轮所有运行期产物。
+   *
+   * `invoices/` / `extracted/` 是本轮扫描产物，`archives/` 是上轮待分享的 ZIP；
+   * `exports/` 是统计模块的用户数据，**任何清理都不碰**。
+   */
   fun beginRun() {
     invoicesDir.deleteRecursively()
     extractedDir.deleteRecursively()
     archivesDir.deleteRecursively()
     ensureDirs()
+  }
+
+  /**
+   * 本轮结束：删 `invoices/` 与 `extracted/` 运行期暂存。
+   *
+   * `archives/` 不在这里删：成功分享后由 [ArchiveRetention] 延迟 90 秒删，
+   * 分享失败要留给「再次分享」；`exports/` 永不触碰。
+   */
+  fun endRun() {
+    invoicesDir.deleteRecursively()
+    extractedDir.deleteRecursively()
+    ensureDirs()
+    Log.i(TAG, "endRun cleared invoices/extracted")
+  }
+
+  /** 冷启动兜底：上一进程留下的 ZIP 不可能还有人在读，最后进程级定时器也已随进程消失。 */
+  fun pruneSharedArtifacts(): Int {
+    val deleted = archivesDir.listFiles().orEmpty().count { it.deleteRecursively() }
+    archivesDir.mkdirs()
+    Log.i(TAG, "pruneSharedArtifacts deleted=$deleted")
+    return deleted
   }
 
   fun ensureDirs() {
@@ -83,11 +112,24 @@ internal class DownloadWorkspace(private val rootDir: File) {
           reused = true,
         )
       }
+      Log.i(
+        TAG,
+        "reuse miss key=$key name=$originalFileName reason=index-size hash=${entry.hash} expected=$expected",
+      )
+    } else {
+      Log.i(TAG, "reuse miss key=$key name=$originalFileName reason=no-index expected=$expectedBytes")
     }
 
     if (expectedBytes < 0L) return null
     val placeholderDir = File(downloadsDir, key)
-    val complete = findCompleteFile(placeholderDir, sanitized, expectedBytes) ?: return null
+    val complete = findCompleteFile(placeholderDir, sanitized, expectedBytes)
+    if (complete == null) {
+      Log.i(
+        TAG,
+        "reuse miss key=$key name=$originalFileName reason=placeholder-mismatch expected=$expectedBytes",
+      )
+      return null
+    }
     val hash = complete.sha256Prefix16()
     return completeDownload(
       uid = uid,
@@ -157,6 +199,7 @@ internal class DownloadWorkspace(private val rootDir: File) {
   }
 
   private companion object {
+    const val TAG = "DownloadWorkspace"
     val JSON = Json { ignoreUnknownKeys = true }
   }
 }

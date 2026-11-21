@@ -12,6 +12,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.example.assistant.R
+import com.example.assistant.Settings
 import com.example.assistant.data.DefaultDataRepository
 import com.example.assistant.ui.theme.Theme
 
@@ -67,7 +69,10 @@ internal fun MainScreen(
         colors = TopAppBarDefaults.topAppBarColors(
           containerColor = MaterialTheme.colorScheme.primaryContainer,
           titleContentColor = MaterialTheme.colorScheme.primary
-        )
+        ),
+        actions = {
+          TextButton(onClick = { onItemClick(Settings) }) { Text("设置") }
+        },
       )
     }
   ) { innerPadding ->

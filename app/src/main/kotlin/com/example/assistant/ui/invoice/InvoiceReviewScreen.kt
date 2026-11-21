@@ -51,6 +51,8 @@ import com.example.assistant.invoice.AmountParse
 import com.example.assistant.invoice.BundleResult
 import com.example.assistant.invoice.InvoiceEditDraft
 import com.example.assistant.invoice.InvoicePreview
+import com.example.assistant.share.ShareChannel
+import com.example.assistant.share.ShareOutcome
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -59,7 +61,7 @@ import java.time.ZoneOffset
 /**
  * 发票打包向导：扫描 → 逐张补全 null 字段 → 打包前列表 → ZIP。
  *
- * 本轮只做前三步，不分享、不写报销库；ZIP 落在私有目录 `archives/`，路径在结果页显示。
+ * 前三步 + 打包结果；ZIP 落在私有目录 `archives/`，结果页可分享到微信会话或系统面板。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +70,8 @@ fun InvoiceReviewScreen(
   viewModel: InvoiceReviewViewModel,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val shareOutcome by viewModel.shareOutcome.collectAsStateWithLifecycle()
+  val sharing by viewModel.sharing.collectAsStateWithLifecycle()
 
   Scaffold(
     topBar = {
@@ -117,7 +121,14 @@ fun InvoiceReviewScreen(
             Text("正在打包…")
           }
 
-        is ReviewUiState.Done -> BundleDone(result = current.result, onRestart = viewModel::reset)
+        is ReviewUiState.Done ->
+          BundleDone(
+            result = current.result,
+            shareOutcome = shareOutcome,
+            sharing = sharing,
+            onShare = viewModel::share,
+            onRestart = viewModel::reset,
+          )
 
         is ReviewUiState.Failed ->
           CenteredColumn {
@@ -395,7 +406,13 @@ private fun BundlePreview(
 // ------------------------------------------------------------------ 三、结果
 
 @Composable
-private fun BundleDone(result: BundleResult, onRestart: () -> Unit) {
+private fun BundleDone(
+  result: BundleResult,
+  shareOutcome: ShareOutcome?,
+  sharing: Boolean,
+  onShare: () -> Unit,
+  onRestart: () -> Unit,
+) {
   Column(
     modifier = Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -414,6 +431,40 @@ private fun BundleDone(result: BundleResult, onRestart: () -> Unit) {
     Spacer(Modifier.height(8.dp))
     Text("ZIP 内文件：", style = MaterialTheme.typography.titleSmall)
     result.entryNames.forEach { Text("· $it", style = MaterialTheme.typography.bodySmall) }
+    Spacer(Modifier.height(16.dp))
+    HorizontalDivider()
+    Spacer(Modifier.height(8.dp))
+    Text("分享", style = MaterialTheme.typography.titleSmall)
+    Button(
+      onClick = onShare,
+      enabled = !sharing,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text(if (sharing) "正在分享…" else "分享 ZIP")
+    }
+    shareOutcome?.let { outcome ->
+      Spacer(Modifier.height(4.dp))
+      Text(
+        outcome.message,
+        style = MaterialTheme.typography.bodySmall,
+        color =
+          if (outcome.accepted) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.error,
+      )
+      val channelText =
+        when (outcome.channel) {
+          ShareChannel.WECHAT_SESSION -> "微信会话"
+          ShareChannel.SYSTEM -> "系统分享"
+        }
+      Text("通道：$channelText", style = MaterialTheme.typography.bodySmall)
+      outcome.reason?.let { reason ->
+        Text(
+          "回退原因：$reason",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+    }
     Spacer(Modifier.height(16.dp))
     Button(onClick = onRestart, modifier = Modifier.fillMaxWidth()) { Text("重新开始") }
   }

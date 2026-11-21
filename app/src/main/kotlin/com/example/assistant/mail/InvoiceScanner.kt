@@ -15,12 +15,14 @@ import com.example.assistant.invoice.InvoicePreview
 import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.invoice.InvoiceSummaryParser
 import com.example.assistant.invoice.PdfTextExtractor
+import com.example.assistant.invoice.SellerSource
 import com.example.assistant.invoice.sha256Prefix16
 import com.example.assistant.security.createImapCredentialStore
 import com.example.assistant.security.maskEmail
 import jakarta.mail.AuthenticationFailedException
 import jakarta.mail.FetchProfile
 import jakarta.mail.Folder
+import jakarta.mail.FolderClosedException
 import jakarta.mail.Message
 import jakarta.mail.Multipart
 import jakarta.mail.Part
@@ -84,6 +86,17 @@ class InvoiceScanner internal constructor(
   fun beginRun() {
     workspace.beginRun()
     Log.i(TAG, "beginRun cleared invoices/extracted/archives")
+  }
+
+  /**
+   * 本轮结束：删 `invoices/` 与 `extracted/` 运行期暂存。
+   *
+   * `archives/` 由 [ArchiveRetention] 决定（成功 90 秒、失败保留、取消立即），
+   * 统计模块的 `exports/` 永不触碰。
+   */
+  fun endRun() {
+    workspace.endRun()
+    Log.i(TAG, "endRun cleared invoices/extracted")
   }
 
   /** 分组并生成最终 `invoices/<PDF哈希>/`；warning 与 info 分别落到对应日志级别。 */
@@ -202,6 +215,10 @@ class InvoiceScanner internal constructor(
             amountSource = summary?.amountSource ?: preview.amountSource,
             displayDate = preview.displayDate ?: summary?.displayDate,
             project = project,
+            seller = preview.seller ?: summary?.seller,
+            sellerSource =
+              if (preview.seller == null && summary?.seller != null) summary.sellerSource
+              else preview.sellerSource,
           )
 
         if (isType1) {
@@ -232,6 +249,7 @@ class InvoiceScanner internal constructor(
             "amount=${updated.amountCents} source=${summary?.amountSource} " +
             "candidates=${summary?.amountCandidates ?: emptyList<Int>()} " +
             "date=${updated.displayDate} project=${updated.project} " +
+            "seller=${updated.seller} sellerSource=${updated.sellerSource} " +
             "cmap=${summary?.cmapReadings?.joinToString { "${it.fontName}[u=${it.uppers} f=${it.figures}]" } ?: "-"}",
         )
         summary?.warnings?.forEach { Log.w(TAG, "pdf warn stableId=${preview.stableId}: $it") }
@@ -246,7 +264,8 @@ class InvoiceScanner internal constructor(
         "numberFileName=$numberFromName numberPdfText=$numberFromText numberNull=$numberNull " +
         "withNumber=${result.count { it.invoiceNumber != null }} " +
         "withProject=${result.count { it.project != null }} " +
-        "withAmount=${result.count { it.amountCents != null }}",
+        "withAmount=${result.count { it.amountCents != null }} " +
+        "withSellerPdf=${result.count { it.sellerSource == SellerSource.PDF }}",
     )
     return result
   }
@@ -317,7 +336,8 @@ class InvoiceScanner internal constructor(
 
         Log.i(
           TAG,
-          "phase1 total=$total start=$start limit=$limit range=$range candidates=${candidates.size}",
+          "phase1 total=$total start=$start limit=$limit fetched=${messages.size} " +
+            "range=$range candidates=${candidates.size}",
         )
         candidates
       } finally {
@@ -328,10 +348,15 @@ class InvoiceScanner internal constructor(
     }
 
   /**
-   * 第二阶段：只对 [uids] 拉 `UID FLAGS BODY.PEEK[]`，枚举 .pdf/.zip/.ofd/.xml 附件。
+   * 第二阶段：逐个 UID 拉 `UID FLAGS BODY.PEEK[]`，枚举 .pdf/.zip/.ofd/.xml 附件。
    *
-   * 返回的 [InvoicePreview] 只有 stableId / fileName 有值；
-   * contentHash 为空占位，等下载环节计算；stableId 先用“UID:附件索引”占位。
+   * 每个 UID 前都经 [ImapSession.ensureInboxSelected]（folder 被关就地重连 + 重新 SELECT）；
+   * 抛 [FolderClosedException] 时关掉 session，换新 session 重试该 UID **一次**，仍失败记
+   * warning 并继续下一封。不再一次 FETCH 全部邮件：QQ IMAP 约每 60 秒关一次 folder，整段
+   * FETCH 会静默返回 `attachments=0`。
+   *
+   * 返回的 [InvoicePreview] 只有 stableId / fileName 有值；contentHash 为空占位，等下载环节
+   * 计算；stableId 先用“UID:附件索引”占位。
    */
   suspend fun uidFetchMessages(
     uids: List<Long>,
@@ -340,80 +365,106 @@ class InvoiceScanner internal constructor(
     withContext(Dispatchers.IO) {
       val targets = uids.filter { it > 0L }.distinct()
       if (targets.isEmpty()) return@withContext emptyList()
-
       val account = credentials() ?: throw IllegalStateException("IMAP 凭据未配置")
 
-      val session = createSession()
-      val store = session.getStore("imaps")
-      val cancelRegistration = cancellation.onCancel { runCatching { store.close() } }
-      var folder: Folder? = null
-
+      val session = ImapSession(account, cancellation, retryPolicy)
+      val cancelRegistration = cancellation.onCancel { session.close() }
       try {
-        retryOnce(cancellation) {
-          store.connect(HOST, PORT, account.user, account.authCode)
-        }
-        Log.i(TAG, "connected host=$HOST port=$PORT user=${maskEmail(account.user)}")
-
-        folder = store.getFolder("INBOX")
-        folder.open(Folder.READ_ONLY)
-        val uidFolder = folder as UIDFolder
-        val messages = folder.getMessagesByUID(targets.toLongArray()).filterNotNull()
-        if (messages.isEmpty()) {
-          Log.i(TAG, "phase2 requested=${targets.size} found=0 attachments=0")
-          return@withContext emptyList()
-        }
-
-        val messageProfile =
-          FetchProfile().apply {
-            add(FetchProfile.Item.FLAGS)
-            add(UIDFolder.FetchProfileItem.UID)
-            add(IMAPFolder.FetchProfileItem.MESSAGE)
-          }
-        fetchWithProfile(folder as IMAPFolder, messages.toTypedArray(), messageProfile, cancellation)
-
         val attachments = mutableListOf<InvoicePreview>()
-        messages.forEach { message ->
+        targets.forEach { uid ->
           cancellation.throwIfCancelled()
-
-          val uid = runCatching { uidFolder.getUID(message) }.getOrNull()
-          if (uid == null || uid <= 0L) {
-            Log.w(TAG, "第二阶段 UID 读取失败，跳过一封邮件")
-            return@forEach
-          }
-
-          val found =
-            runCatching { collectAttachments(message, uid) }
-              .getOrElse { error ->
-                Log.w(TAG, "uid=$uid 附件枚举失败，跳过: ${error.javaClass.simpleName}")
-                emptyList()
-              }
-          if (found.isNotEmpty()) {
-            Log.i(
-              TAG,
-              "phase2 uid=$uid attachments=${found.size} files=${found.map { it.fileName }}",
-            )
-            attachments += found
-          }
+          attachments += fetchAttachmentsForUid(session, uid, cancellation)
         }
-
-        Log.i(
-          TAG,
-          "phase2 requested=${targets.size} found=${messages.size} attachments=${attachments.size}",
-        )
+        Log.i(TAG, "phase2 requested=${targets.size} attachments=${attachments.size}")
         attachments
       } finally {
         cancelRegistration.close()
-        runCatching { if (folder?.isOpen == true) folder.close(false) }
-        runCatching { store.close() }
+        session.close()
       }
     }
+
+  /** 单个 UID 的附件枚举：folder 关闭时换新 session 重试一次。 */
+  private suspend fun fetchAttachmentsForUid(
+    session: ImapSession,
+    uid: Long,
+    cancellation: ReadCancellation,
+  ): List<InvoicePreview> {
+    try {
+      return fetchAttachmentsOnce(session, uid, cancellation)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (closed: FolderClosedException) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(TAG, "phase2 uid=$uid folder 已关闭，重连后重试一次：${closed.message}")
+      session.close()
+      return try {
+        val found = fetchAttachmentsOnce(session, uid, cancellation)
+        Log.i(TAG, "phase2 uid=$uid 重试成功 attachments=${found.size}")
+        found
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        if (cancellation.isCancelled) throw ReadCancelledException()
+        Log.w(
+          TAG,
+          "phase2 uid=$uid 重试仍失败，跳过：${error.javaClass.simpleName}: ${error.message}",
+        )
+        emptyList<InvoicePreview>()
+      }
+    } catch (error: Exception) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(
+        TAG,
+        "phase2 uid=$uid 附件枚举失败，跳过：${error.javaClass.simpleName}: ${error.message}",
+      )
+      return emptyList()
+    }
+  }
+
+  /** 重新选 INBOX → 只取这一封 → 枚举附件；folder 关闭由 [fetchAttachmentsForUid] 重试。 */
+  private suspend fun fetchAttachmentsOnce(
+    session: ImapSession,
+    uid: Long,
+    cancellation: ReadCancellation,
+  ): List<InvoicePreview> {
+    cancellation.throwIfCancelled()
+    val folder = session.ensureInboxSelected()
+    val message =
+      folder.getMessagesByUID(longArrayOf(uid)).filterNotNull().firstOrNull()
+        ?: run {
+          Log.w(TAG, "phase2 找不到 uid=$uid")
+          return emptyList()
+        }
+    val messageProfile =
+      FetchProfile().apply {
+        add(FetchProfile.Item.FLAGS)
+        add(UIDFolder.FetchProfileItem.UID)
+        add(IMAPFolder.FetchProfileItem.MESSAGE)
+      }
+    fetchWithProfile(folder, arrayOf(message), messageProfile, cancellation)
+    val found = collectAttachments(message, uid)
+    if (found.isNotEmpty()) {
+      Log.i(TAG, "phase2 uid=$uid attachments=${found.size} files=${found.map { it.fileName }}")
+    } else {
+      Log.i(TAG, "phase2 uid=$uid attachments=0（结构里没有目标附件）")
+    }
+    return found
+  }
 
   /**
    * 下载第二阶段命中的附件。
    *
-   * 所有 FETCH 都先经 [ImapSession.ensureInboxSelected]（内部 `ensureConnected`）；
-   * 重连会清选中标志。每封邮件先 `BODY.PEEK[]`，再按 stableId 的附件序号取
-   * `Part` 字节落盘。单附件超过 40MB 跳过并记 warning。
+   * 按 [DOWNLOAD_BATCH_SIZE] 个 UID 分批：每批先 [ImapSession.ensureInboxSelected]（folder 被
+   * 服务端关掉就地重连并重新 SELECT），再一次性 `getMessagesByUID` + `BODY.PEEK[]`，然后
+   * 逐个 UID 落盘。**不再一次 FETCH 全部邮件**：长扫描中 folder 被关时，后面所有消息都会
+   * 失效（真机表现：`download total=40` 而不是 45）；分批把失效范围限制在当前批。
+   *
+   * 批内任一步抛 [FolderClosedException] / [AttachmentStructureEmptyException] → 关掉
+   * session，本批已完成的保留，剩余 UID 逐个用新 session 重试 **一次**；仍失败记 warning
+   * 并继续下一批，不再整批降级。单附件超过 40MB 跳过并记 warning。
+   *
+   * 性能：19 个 UID 的 FLAGS+UID 基准（真机）：逐个 FETCH 1.5–2.4s，每 5 个一批 0.3s；
+   * 分 5 个一批基本回到批量 FETCH 的往返数。
    */
   suspend fun downloadAttachments(
     previews: List<InvoicePreview>,
@@ -426,7 +477,7 @@ class InvoiceScanner internal constructor(
       val session = ImapSession(account, cancellation, retryPolicy)
       val cancelRegistration = cancellation.onCancel { session.close() }
       try {
-        val parsed =
+        val grouped =
           previews
             .distinctBy { it.stableId }
             .mapNotNull { preview ->
@@ -438,48 +489,189 @@ class InvoiceScanner internal constructor(
                 uid to preview
               }
             }
+            .groupBy({ it.first }, { it.second })
 
-        val grouped = parsed.groupBy({ it.first }, { it.second })
-        val folder = session.ensureInboxSelected()
-        val targetUids = grouped.keys.toList()
-        val messages = folder.getMessagesByUID(targetUids.toLongArray()).filterNotNull()
-        val uidFolder = folder as UIDFolder
-        val messageByUid =
-          messages
-            .mapNotNull { message ->
-              val uid = runCatching { uidFolder.getUID(message) }.getOrNull()
-              if (uid == null || uid <= 0L) null else uid to message
-            }
-            .toMap()
-        val missing = targetUids.filterNot { it in messageByUid }
-        if (missing.isNotEmpty()) {
-          Log.w(TAG, "下载阶段找不到 UID：$missing")
-        }
-
-        if (messages.isNotEmpty()) {
-          val messageProfile =
-            FetchProfile().apply {
-              add(FetchProfile.Item.FLAGS)
-              add(UIDFolder.FetchProfileItem.UID)
-              add(IMAPFolder.FetchProfileItem.MESSAGE)
-            }
-          fetchWithProfile(folder, messages.toTypedArray(), messageProfile, cancellation)
-        }
+        val batches = grouped.entries.chunked(DOWNLOAD_BATCH_SIZE)
+        Log.i(
+          TAG,
+          "download start previews=${previews.size} groupedUids=${grouped.size} " +
+            "batches=${batches.size} batchSize=$DOWNLOAD_BATCH_SIZE",
+        )
+        val startedAt = System.currentTimeMillis()
 
         val result = mutableListOf<DownloadedAttachment>()
-        grouped.forEach { (uid, uidPreviews) ->
+        batches.forEach { batch ->
           cancellation.throwIfCancelled()
-          val message = messageByUid[uid] ?: return@forEach
-          result += downloadMessageAttachments(uid, uidPreviews, message, cancellation)
+          downloadBatch(session, batch, result, cancellation)
         }
 
-        Log.i(TAG, "download total=${result.size} reused=${result.count { it.reused }}")
+        Log.i(
+          TAG,
+          "download total=${result.size} requested=${previews.size} " +
+            "reused=${result.count { it.reused }} elapsedMs=${System.currentTimeMillis() - startedAt}",
+        )
         result
       } finally {
         cancelRegistration.close()
         session.close()
       }
     }
+
+  /**
+   * 一批 UID：一次 FETCH 取全批，再逐个落盘。
+   *
+   * 批内失败时 [completed] 记录已完成的个数，剩余 UID 交给 [retryRemaining] 逐个重试
+   * （消息对象不跨重连复用）。这样 folder 关闭最多影响当前批，而且已下载的不会重来。
+   */
+  private suspend fun downloadBatch(
+    session: ImapSession,
+    batch: List<Map.Entry<Long, List<InvoicePreview>>>,
+    result: MutableList<DownloadedAttachment>,
+    cancellation: ReadCancellation,
+  ) {
+    var completed = 0
+    try {
+      val folder = session.ensureInboxSelected()
+      val messages = folder.getMessagesByUID(batch.map { it.key }.toLongArray()).filterNotNull()
+      if (messages.isNotEmpty()) {
+        val messageProfile =
+          FetchProfile().apply {
+            add(FetchProfile.Item.FLAGS)
+            add(UIDFolder.FetchProfileItem.UID)
+            add(IMAPFolder.FetchProfileItem.MESSAGE)
+          }
+        fetchWithProfile(folder, messages.toTypedArray(), messageProfile, cancellation)
+      }
+      val messageByUid =
+        messages
+          .mapNotNull { message ->
+            val uid = runCatching { folder.getUID(message) }.getOrNull()
+            if (uid == null || uid <= 0L) null else uid to message
+          }
+          .toMap()
+
+      // folder 已关时 getMessagesByUID 仍可能返回消息对象，但 getUID 已失败。缺一封就按整批失败
+      // 处理，关闭 session 后逐个重试；绝不能把「找不到」当成完成，否则这一批的附件会静默丢失。
+      val missingUids = batch.map { it.key }.filterNot { it in messageByUid }
+      if (missingUids.isNotEmpty()) throw BatchIncompleteException(missingUids)
+
+      batch.forEach { (uid, previews) ->
+        cancellation.throwIfCancelled()
+        val message = messageByUid[uid] ?: throw BatchIncompleteException(listOf(uid))
+        result += downloadMessageAttachments(uid, previews, message, cancellation)
+        completed++
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (failure: FolderClosedException) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(TAG, "本批 folder 已关闭（完成 $completed/${batch.size}），剩余逐个重连重试")
+      session.close()
+      retryRemaining(session, batch, completed, result, cancellation)
+    } catch (failure: BatchIncompleteException) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(
+        TAG,
+        "本批缺少 uid=${failure.missingUids}（连接可能已关闭，完成 $completed/${batch.size}），" +
+          "剩余逐个重连重试",
+      )
+      session.close()
+      retryRemaining(session, batch, completed, result, cancellation)
+    } catch (failure: AttachmentStructureEmptyException) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(TAG, "本批附件结构为空（完成 $completed/${batch.size}），剩余逐个重连重试")
+      session.close()
+      retryRemaining(session, batch, completed, result, cancellation)
+    } catch (error: Exception) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(
+        TAG,
+        "本批下载失败（完成 $completed/${batch.size}）：${error.javaClass.simpleName}: ${error.message}",
+      )
+      session.close()
+      retryRemaining(session, batch, completed, result, cancellation)
+    }
+  }
+
+  /**
+   * 批内失败后逐个重试：每个 UID 走一条独立的重连重试路径。
+   *
+   * QQ IMAP 大约每 60 秒关一次 folder，批量重试 5 个 UID 很容易再次撞上；所以每个 UID
+   * 失败后都关 session 再试一次，仍失败才记 warning 跳过。
+   */
+  private suspend fun retryRemaining(
+    session: ImapSession,
+    batch: List<Map.Entry<Long, List<InvoicePreview>>>,
+    completed: Int,
+    result: MutableList<DownloadedAttachment>,
+    cancellation: ReadCancellation,
+  ) {
+    for (index in completed until batch.size) {
+      cancellation.throwIfCancelled()
+      result += downloadOneWithRetry(session, batch[index], cancellation)
+    }
+  }
+
+  /** 单个 UID：先按当前 session 取一次；失败则换新 session 再取一次。 */
+  private suspend fun downloadOneWithRetry(
+    session: ImapSession,
+    entry: Map.Entry<Long, List<InvoicePreview>>,
+    cancellation: ReadCancellation,
+  ): List<DownloadedAttachment> {
+    val uid = entry.key
+    try {
+      val downloaded = fetchAndDownloadUid(session, uid, entry.value, cancellation)
+      Log.i(TAG, "uid=$uid 重试成功 attachments=${downloaded.size}")
+      return downloaded
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (failure: Exception) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(
+        TAG,
+        "uid=$uid 重试失败，换新 session 再试一次：${failure.javaClass.simpleName}: ${failure.message}",
+      )
+      session.close()
+    }
+
+    return try {
+      val downloaded = fetchAndDownloadUid(session, uid, entry.value, cancellation)
+      Log.i(TAG, "uid=$uid 重试成功 attachments=${downloaded.size}")
+      downloaded
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (error: Exception) {
+      if (cancellation.isCancelled) throw ReadCancelledException()
+      Log.w(
+        TAG,
+        "uid=$uid 重试仍失败，记 warning 并跳过：${error.javaClass.simpleName}: ${error.message}",
+      )
+      emptyList()
+    }
+  }
+
+  /** 重新选 INBOX → 只取这一封 → 下载它的附件。消息对象不跨重连复用。 */
+  private suspend fun fetchAndDownloadUid(
+    session: ImapSession,
+    uid: Long,
+    previews: List<InvoicePreview>,
+    cancellation: ReadCancellation,
+  ): List<DownloadedAttachment> {
+    cancellation.throwIfCancelled()
+    val folder = session.ensureInboxSelected()
+    // 重连后仍找不到就抛给调用方记 warning，不能返回空列表冒充成功。
+    val message =
+      folder.getMessagesByUID(longArrayOf(uid)).filterNotNull().firstOrNull()
+        ?: throw BatchIncompleteException(listOf(uid))
+    val messageProfile =
+      FetchProfile().apply {
+        add(FetchProfile.Item.FLAGS)
+        add(UIDFolder.FetchProfileItem.UID)
+        add(IMAPFolder.FetchProfileItem.MESSAGE)
+      }
+    fetchWithProfile(folder, arrayOf(message), messageProfile, cancellation)
+    return downloadMessageAttachments(uid, previews, message, cancellation)
+  }
 
   private fun downloadMessageAttachments(
     uid: Long,
@@ -488,6 +680,16 @@ class InvoiceScanner internal constructor(
     cancellation: ReadCancellation,
   ): List<DownloadedAttachment> {
     val parts = collectAttachmentParts(message).associateBy { it.index }
+    if (parts.isEmpty()) {
+      val contentType = runCatching { message.contentType }.getOrNull()
+      val contentClass = runCatching { message.content?.javaClass?.simpleName }.getOrNull()
+      Log.w(
+        TAG,
+        "uid=$uid 附件结构为空 contentType=$contentType contentClass=$contentClass requested=${previews.size}",
+      )
+      // 第二阶段明明枚举到过附件，这里为空只能是连接/结构读取出了问题；抛给上层重连重试。
+      throw AttachmentStructureEmptyException(uid)
+    }
     val result = mutableListOf<DownloadedAttachment>()
     previews.forEach { preview ->
       cancellation.throwIfCancelled()
@@ -538,6 +740,10 @@ class InvoiceScanner internal constructor(
     // Part.size 是服务端声明的编码后大小；base64/QP 解码后会变小，不能用它做
     // 解码字节数的精确比较。仅 7bit/8bit/binary 可用作期望字节数。
     val expectedSize = expectedDecodedSize(part.part)
+    Log.i(
+      TAG,
+      "download size uid=$uid #$attachmentIndex ${originalName} declared=$declaredSize expected=$expectedSize",
+    )
     val reused =
       runCatching { workspace.findReusable(uid, attachmentIndex, originalName, expectedSize) }
         .getOrNull()
@@ -592,6 +798,9 @@ class InvoiceScanner internal constructor(
     } catch (tooLarge: AttachmentTooLargeException) {
       Log.w(TAG, "uid=$uid 附件 #$attachmentIndex ${originalName} 超过 40MB，跳过")
       return null
+    } catch (closed: FolderClosedException) {
+      // 读到一半 folder 被关：交给 downloadUid 换 session 重试，不能当单附件失败吞掉。
+      throw closed
     } catch (cancellationException: CancellationException) {
       throw cancellationException
     } catch (error: Exception) {
@@ -671,6 +880,9 @@ class InvoiceScanner internal constructor(
       throw cancellationException
     } catch (authenticationFailure: AuthenticationFailedException) {
       throw authenticationFailure
+    } catch (closed: FolderClosedException) {
+      // 死 folder 上重试同一个 FETCH 没有意义；交给 downloadUid 换 session。
+      throw closed
     } catch (error: Exception) {
       if (cancellation.isCancelled) throw ReadCancelledException()
       val delay = retryPolicy.delayForAttempt(0)
@@ -731,10 +943,35 @@ class InvoiceScanner internal constructor(
         return
       }
 
-      when (val content = runCatching { part.content }.getOrNull()) {
+      // 这里刻意不用 runCatching：FolderClosedException 必须原样抛给 downloadUid 去重连重试，
+      // 吞掉它会让整封邮件的附件结构变空，真机上表现为少下载几封却只留一条「结构为空」日志。
+      val content =
+        try {
+          part.content
+        } catch (closed: FolderClosedException) {
+          throw closed
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (error: Exception) {
+          Log.w(
+            TAG,
+            "part content 读取失败 type=${runCatching { part.contentType }.getOrNull()} " +
+              "${error.javaClass.simpleName}: ${error.message}",
+          )
+          null
+        }
+      when (content) {
         is Multipart -> {
           for (index in 0 until content.count) {
-            val child = runCatching { content.getBodyPart(index) }.getOrNull() ?: continue
+            val child =
+              try {
+                content.getBodyPart(index)
+              } catch (closed: FolderClosedException) {
+                throw closed
+              } catch (error: Exception) {
+                Log.w(TAG, "part 读取失败 index=$index ${error.javaClass.simpleName}")
+                null
+              } ?: continue
             visit(child)
           }
         }
@@ -778,7 +1015,27 @@ class InvoiceScanner internal constructor(
     const val PORT = 993
 
     private const val MAX_ATTACHMENT_BYTES = 40L * 1024 * 1024
+
+    /**
+     * 每批下载多少个 UID。
+     *
+     * 1 个一批最抗 folder 关闭但往返多；全部一批最快但一断全丢。5 个一批在真机上
+     * 19 个 UID 的 FLAGS+UID 往返从 1.5–2.4s 降到 0.3s，且失败只影响当前批。
+     */
+    private const val DOWNLOAD_BATCH_SIZE = 5
+
     private val INVOICE_EXTENSIONS = setOf("pdf", "zip", "ofd", "xml")
+
+    /**
+     * 冷启动兜底：清掉上一进程留下的 `archives/`。
+     *
+     * 90 秒延迟删除的定时器活在进程里，进程被杀就没了；统计模块的 `exports/` 永不触碰。
+     */
+    fun pruneSharedArtifacts(context: Context): Int {
+      val deleted = DownloadWorkspace(context.applicationContext.filesDir).pruneSharedArtifacts()
+      Log.i(TAG, "pruneSharedArtifacts deleted=$deleted")
+      return deleted
+    }
 
     /** 正式入口：凭据只从 DataStore + Tink 读取。 */
     fun fromStore(context: Context): InvoiceScanner {
@@ -793,3 +1050,11 @@ class InvoiceScanner internal constructor(
 }
 
 private class AttachmentTooLargeException : Exception("附件超过 40MB")
+
+/** 第二阶段枚举到过附件，下载阶段结构却为空：按连接问题处理，触发一次重连重试。 */
+private class AttachmentStructureEmptyException(uid: Long) :
+  Exception("uid=$uid 附件结构为空，可能连接已关闭")
+
+/** 批内 / 单个 UID 重连后仍找不到消息：不能当成功吞掉，交调用方记 warning。 */
+private class BatchIncompleteException(val missingUids: List<Long>) :
+  Exception("缺少 UID $missingUids")

@@ -25,6 +25,8 @@ data class InvoicePreview(
   val amountSource: AmountSource? = null,
   val sourceType: InvoiceSourceType = InvoiceSourceType.PDF_ONLY,
   val parsedFrom: String? = null,
+  /** 销售方来源；本轮只记 PDF 提取（类型 1）。 */
+  val sellerSource: SellerSource? = null,
 ) {
   /**
    * 报销统计身份键：

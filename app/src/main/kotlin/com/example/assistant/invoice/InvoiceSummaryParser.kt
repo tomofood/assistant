@@ -36,6 +36,12 @@ enum class AmountSource {
   MANUAL,
 }
 
+/** 销售方来源；本轮只新增 PDF 提取。 */
+enum class SellerSource {
+  /** 从 PDF 文本的销售方栏提取（只用于类型 1；取不到为 null，不猜）。 */
+  PDF,
+}
+
 /**
  * 一个字体（一个 `/ToUnicode` CMap 分组）里读到的金额候选。
  *
@@ -66,6 +72,9 @@ data class InvoiceSummary(
   val warnings: List<String> = emptyList(),
   /** 逐字体的读数，供日志核对「哪个字体给出了 542」。 */
   val cmapReadings: List<CmapReading> = emptyList(),
+  /** 销售方名称；PDF 提取不到为 null，不猜。 */
+  val seller: String? = null,
+  val sellerSource: SellerSource? = null,
 )
 
 /**
@@ -313,6 +322,7 @@ class InvoiceSummaryParser {
     }
 
     val displayDate = findInvoiceDate(normalized, warnings)
+    val seller = extractSeller(normalized)
     return InvoiceSummary(
       amountCents = amountCents,
       amountSource = amountSource,
@@ -320,6 +330,8 @@ class InvoiceSummaryParser {
       displayDate = displayDate,
       warnings = warnings,
       cmapReadings = readings,
+      seller = seller,
+      sellerSource = if (seller != null) SellerSource.PDF else null,
     )
   }
 
@@ -451,6 +463,60 @@ class InvoiceSummaryParser {
     return if (value in 0..MAX_YUAN) value else null
   }
 
+  /**
+   * 从 PDF 文本提取销售方名称（只服务类型 1）。
+   *
+   * 票面结构：购买方与销售方各有一个名称和一串 18 位统一社会信用代码；提取顺序是
+   * 内容流顺序，名称与代码集中在模板标签之后。做法：
+   * 1. 全文必须恰好出现 **两个不同的 18 位统一社会信用代码**，否则无法区分买卖双方 → null；
+   * 2. 取第二个代码前一段窗口内的「公司/厂/店/中心…」名称，按出现顺序去重；
+   * 3. 至少要有两个名称，第二个即销售方；只有一个或与第一个相同 → null。
+   *
+   * 取不到就返回 null，不猜。行程报销单这类没有代码的 PDF 自然为 null。
+   */
+  fun extractSeller(text: String): String? {
+    val normalized = normalize(text)
+    val taxIds = TAX_ID_TOKEN.findAll(normalized).map { it.value }.distinct().toList()
+    if (taxIds.size != 2) return null
+
+    val first = normalized.indexOf(taxIds[0])
+    val second = normalized.indexOf(taxIds[1], startIndex = first + taxIds[0].length)
+    if (first < 0 || second < 0) return null
+
+    val window =
+      normalized.substring(
+        maxOf(0, first - SELLER_WINDOW_BEFORE),
+        minOf(normalized.length, second + SELLER_WINDOW_AFTER),
+      )
+    val names =
+      window
+        .split(Regex("[\\s\\n]+"))
+        .map { token ->
+          token
+            .trim()
+            .trim('：', ':', '，', ',', '。', '；', ';')
+            // 滴滴票是「名称：江西滴滴…」同一个 token；先剥标签再判公司名。
+            .substringAfterLast('：')
+            .substringAfterLast(':')
+            .trim()
+        }
+        .filter { it.isNotEmpty() && it != taxIds[0] && it != taxIds[1] }
+        .filter(::isSellerName)
+        .distinct()
+    if (names.size < 2) return null
+    val buyer = names.first()
+    val seller = names.last()
+    return seller.takeIf { it != buyer }
+  }
+
+  /** 公司名形态：带常见后缀，且不含数字/标签词。宁缺毋滥。 */
+  private fun isSellerName(token: String): Boolean {
+    if (token.length !in 4..50) return false
+    if (token.any { it.isDigit() }) return false
+    if (SELLER_STOP_WORDS.any { token.contains(it) }) return false
+    return SELLER_SUFFIXES.any { token.contains(it) }
+  }
+
   companion object {
     /** 数电票「项目名称」兜底值：OFD/XML 与 PDF 都取不到明细时使用。 */
     const val FALLBACK_PROJECT = "*生产生活服务*餐饮费"
@@ -495,6 +561,19 @@ class InvoiceSummaryParser {
     private val CURRENCY_FRONT = Regex("""¥[ \t]*(\d[\d .]{0,20})""")
 
     private val CURRENCY_BACK = Regex("""(\d[\d .]{0,20}?)[ \t]*¥""")
+
+    /** 统一社会信用代码：18 位数字/大写字母，前后不能再接同字符，避免从 19/20/24 位长串里截。 */
+    private val TAX_ID_TOKEN = Regex("(?<![0-9A-Z])[0-9A-Z]{18}(?![0-9A-Z])")
+
+    /** 销售方名称通常紧挨着第二个代码；窗口只覆盖值区，避免扫到税务局/银行。 */
+    private const val SELLER_WINDOW_BEFORE = 200
+    private const val SELLER_WINDOW_AFTER = 80
+
+    private val SELLER_SUFFIXES =
+      listOf("公司", "厂", "店", "中心", "集团", "商行", "门市部", "合作社", "事务所", "酒店", "餐厅", "馆", "服务部", "经营部")
+
+    private val SELLER_STOP_WORDS =
+      listOf("税务局", "监制", "开票人", "购买方", "销售方", "名称", "统一社会信用", "银行", "支行", "分行")
 
     /** 跨行片段里出现这些词说明已经到下一栏，不是明细名续行。 */
     private val ITEM_STOP_ANY =
