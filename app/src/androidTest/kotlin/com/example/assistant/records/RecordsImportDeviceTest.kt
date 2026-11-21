@@ -60,7 +60,7 @@ class RecordsImportDeviceTest {
     )
 
   @Test
-  fun exportDeleteImportAndVerify() = runBlocking {
+  fun exportDeleteImportAndVerify(): Unit = runBlocking {
     val args = InstrumentationRegistry.getArguments()
     assumeTrue(
       "需要 -e assistant.records.import true",
@@ -103,6 +103,12 @@ class RecordsImportDeviceTest {
       val exported = RecordExporter(exports).export(vm.state.value.records, ExportTemplates.DEFAULT)
       val bytes = exported.readBytes()
       Log.i(TAG, "export file=${exported.name} bytes=${bytes.size}")
+      val direct = RecordWorkbookImporter.import(bytes)
+      Log.i(TAG, "direct import=$direct")
+      assertTrue(
+        "导出的文件应能被导入：$direct",
+        direct is RecordWorkbookImporter.Result.Success,
+      )
 
       // 2. 删除本地，再导入刚导出的文件（替换全部）
       db.workRecordDao().clear()

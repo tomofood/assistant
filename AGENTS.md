@@ -206,7 +206,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 替换：先把当前全部记录写成 `filesDir/records.before-import.json`（与 OSS `records.json` 同一 payload），再 `WorkRecordDao.replaceAll`（`@Transaction` 清空 + 插入，失败回滚）。没有任何可导入行时不动本地数据，避免清空。
 - 合并：`WorkRecordRepository.addAll` 追加；导出文件不含 id 列（表头只有七字段），导入行 id 由 Room 生成，因此合并不会按 id 跳过任何行——需要“同 id 跳过”时必须先让导出文件带 id 列，留待后续决策。
 - 拒绝：`.xls` 与加密工作簿都是 OLE 复合文档（`D0 CF 11 E0`）→「不支持 .xls 或加密工作簿，请另存为未加密的 .xlsx」；表头不匹配 →「不是工作记录的导出文件」。
-- 测试：JVM **48 套件 / 290 例**（8 @Ignore，282 执行，0 失败）；新增 `RecordWorkbookImporterTest` 11、`RecordsViewModelTest` 4；真机 `RecordsImportDeviceTest -e assistant.records.import true`（导出 5 → 删本地 → 导入 → 逐字段比对 + 快照存在 + 乱序表头 + 非工作记录报错），`RecordsScreenUiTest` 增加入口断言。
+- 测试：JVM **48 套件 / 290 例**（8 @Ignore，282 执行，0 失败）；新增 `RecordWorkbookImporterTest` 11、`RecordsViewModelTest` 4；真机 `RecordsImportDeviceTest -e assistant.records.import true` 通过（HUAWEI ELE-AL00）：导出 5 条 `工作记录.xlsx` 2,897 字节 → 清库 → 替换导入 5 条，七字段与原始数据一致，`records.before-import.json` 665 字节（当时 0 条）→ 乱序表头（费用/日期/企业名称/备注/地点/报告类别/事由）正确匹配 → 非工作记录文件报「不是工作记录的导出文件」。`RecordsScreenUiTest -e assistant.records.ui true` 通过（含「从 Excel 导入」入口）。
 - 本轮不做：模板导入、报销、发票模块。
 
 ### 第二十二轮：Excel 导入模板 + 系统分享面板

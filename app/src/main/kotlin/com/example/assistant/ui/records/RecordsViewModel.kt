@@ -330,7 +330,8 @@ class RecordsViewModel(
         runCatching {
           withContext(ioDispatcher) {
             if (replace) {
-              snapshotWriter.write(existing)
+              // 快照以 Room 为准，不用可能过期的界面缓存。
+              snapshotWriter.write(repository.getAll())
               repository.replaceAll(rows.map(::toWorkRecord))
             } else {
               repository.addAll(rows.map(::toWorkRecord))

@@ -287,8 +287,12 @@ object RecordWorkbookImporter {
   private fun parse(bytes: ByteArray): Document {
     val factory = DocumentBuilderFactory.newInstance().apply {
       isNamespaceAware = false
-      // 只读本地文件，但仍关掉外部实体，避免 XXE。
-      setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+      // 只读本地文件，但仍尽量关掉外部实体；Android 自带解析器可能不认识该 feature。
+      runCatching {
+        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+      }
+      runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+      runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
     }
     return factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
   }
