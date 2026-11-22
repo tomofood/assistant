@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.assistant.ui.theme.Dimens
 
 /**
  * 底部合计条：左侧合计原文，右侧可选状态（金额未识别 / 已筛选）。
@@ -25,7 +26,7 @@ fun TotalBar(
 ) {
   Surface(tonalElevation = 3.dp) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.md, vertical = Dimens.sm),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(

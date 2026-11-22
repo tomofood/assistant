@@ -1,11 +1,15 @@
 package com.example.assistant.ui.settings
 
 import com.example.assistant.backup.OssProbe
+import com.example.assistant.data.settings.InvoiceScanSettings
+import com.example.assistant.data.settings.InvoiceScanSettingsStore
 import com.example.assistant.data.settings.RecordSettings
 import com.example.assistant.data.settings.RecordSettingsStore
+import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.mail.ImapCredentials
 import com.example.assistant.mail.ImapValidator
 import com.example.assistant.security.ImapCredentialStore
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -59,6 +63,15 @@ class SettingsViewModelTest {
     }
   }
 
+  private class FakeScanStore(var settings: InvoiceScanSettings = InvoiceScanSettings()) :
+    InvoiceScanSettingsStore {
+    override suspend fun read(): InvoiceScanSettings = settings
+
+    override suspend fun save(settings: InvoiceScanSettings) {
+      this.settings = settings
+    }
+  }
+
   private class FakeValidator(var result: Result<Unit> = Result.success(Unit)) : ImapValidator {
     var lastUser: String? = null
     var lastCode: String? = null
@@ -84,10 +97,12 @@ class SettingsViewModelTest {
     settingsStore: FakeSettingsStore = FakeSettingsStore(),
     validator: FakeValidator = FakeValidator(),
     probe: FakeProbe = FakeProbe(),
+    scanStore: FakeScanStore = FakeScanStore(),
     appId: String = "wx-test-appid",
   ) = SettingsViewModel(
     imapStore = imapStore,
     recordSettingsStore = settingsStore,
+    scanSettingsStore = scanStore,
     imapValidator = validator,
     ossProbe = probe,
     wechatAppId = appId,
@@ -239,4 +254,79 @@ class SettingsViewModelTest {
     assertEquals("请填写 QQ 邮箱和授权码", vm.state.value.imapMessage)
     assertEquals("请填写 Endpoint、Bucket、KeyId 和 Secret", vm.state.value.ossMessage)
   }
+
+  @Test
+  fun `加载时回填扫描范围与 N`() = runTest(dispatcher) {
+    val vm =
+      viewModel(scanStore = FakeScanStore(InvoiceScanSettings(InvoiceScanRange.Last7Days, 300)))
+    advanceUntilIdle()
+
+    assertEquals(InvoiceScanRange.Last7Days, vm.state.value.scanRange)
+    assertEquals("300", vm.state.value.scanLimitText)
+  }
+
+  @Test
+  fun `选范围立即写入 DataStore`() = runTest(dispatcher) {
+    val scanStore = FakeScanStore()
+    val vm = viewModel(scanStore = scanStore)
+    advanceUntilIdle()
+
+    vm.setScanRange(InvoiceScanRange.Last5Days)
+    advanceUntilIdle()
+
+    assertEquals(InvoiceScanSettings(InvoiceScanRange.Last5Days, 200), scanStore.settings)
+    assertEquals("已保存", vm.state.value.scanMessage)
+    assertFalse(vm.state.value.scanMessageIsError)
+  }
+
+  @Test
+  fun `起止日期写入 DataStore`() = runTest(dispatcher) {
+    val scanStore = FakeScanStore()
+    val vm = viewModel(scanStore = scanStore)
+    advanceUntilIdle()
+
+    vm.setScanBetween(LocalDate.of(2026, 6, 1), LocalDate.of(2026, 7, 31))
+    advanceUntilIdle()
+
+    assertEquals(
+      InvoiceScanSettings(
+        InvoiceScanRange.Between(LocalDate.of(2026, 6, 1), LocalDate.of(2026, 7, 31)),
+        200,
+      ),
+      scanStore.settings,
+    )
+  }
+
+  @Test
+  fun `N 越界只标错不落盘，合法值立即保存`() = runTest(dispatcher) {
+    val scanStore = FakeScanStore()
+    val vm = viewModel(scanStore = scanStore)
+    advanceUntilIdle()
+
+    vm.setScanLimit("10")
+    advanceUntilIdle()
+    assertTrue(vm.state.value.scanLimitError)
+    assertEquals(InvoiceScanSettings(), scanStore.settings)
+
+    vm.setScanLimit("900")
+    advanceUntilIdle()
+    assertFalse(vm.state.value.scanLimitError)
+    assertEquals(InvoiceScanSettings(InvoiceScanRange.All, 900), scanStore.settings)
+  }
+
+  @Test
+  fun `N 清空后选范围仍用上次合法值落盘`() = runTest(dispatcher) {
+    val scanStore = FakeScanStore(InvoiceScanSettings(InvoiceScanRange.All, 300))
+    val vm = viewModel(scanStore = scanStore)
+    advanceUntilIdle()
+
+    vm.setScanLimit("")
+    advanceUntilIdle()
+    vm.setScanRange(InvoiceScanRange.Last5Days)
+    advanceUntilIdle()
+
+    assertEquals(InvoiceScanSettings(InvoiceScanRange.Last5Days, 300), scanStore.settings)
+  }
 }
+
+

@@ -1,227 +1,550 @@
 package com.example.assistant.ui.main
 
-import androidx.compose.foundation.layout.Box
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.assistant.data.settings.InvoiceScanSettings
 import com.example.assistant.invoice.InvoicePreview
-import com.example.assistant.ui.components.ListHeader
-import com.example.assistant.ui.components.TotalBar
+import com.example.assistant.invoice.InvoiceScanRange
+import com.example.assistant.ui.components.AppScaffold
+import com.example.assistant.ui.components.ButtonIcon
+import com.example.assistant.ui.components.RecordRow
+import com.example.assistant.ui.invoice.InvoiceEditDialog
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
+import com.example.assistant.ui.invoice.InvoiceSelection
 import com.example.assistant.ui.invoice.ReviewUiState
+import com.example.assistant.ui.theme.Dimens
 import com.example.assistant.ui.theme.Theme
 import java.math.BigDecimal
+import java.time.LocalDate
 
 /**
- * 发票 tab：扫描状态 + 本次扫描的发票简表 + 「扫描新发票」。
+ * 发票首页：筛选 / 收取 / 列表三张卡，整页一个 LazyColumn。
  *
- * 扫描/补全/打包仍由 [InvoiceReviewViewModel] 负责；这里只读它的状态，不新增业务规则。
+ * 扫描、补全、打包、分享全部由 [InvoiceReviewViewModel] 负责；这里只读状态、发事件。
+ * 列表行作为 LazyColumn 的 item，避免固定高度卡片把滚动视口压成几十像素。
  */
 @Composable
 fun MainScreen(
   viewModel: InvoiceReviewViewModel,
-  onScan: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val scanned by viewModel.scanned.collectAsStateWithLifecycle()
+  val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
+  val settings by viewModel.scanDefaults.collectAsStateWithLifecycle()
+  val message by viewModel.message.collectAsStateWithLifecycle()
+
+  // 从设置页回到首页时重新读一次扫描默认值。
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshScanDefaults() }
+
+  // 打包/补全中按返回：取消本轮打包并留在首页列表，不退出 App。
+  BackHandler(enabled = state is ReviewUiState.Editing || state is ReviewUiState.Packing) {
+    viewModel.cancelPack()
+  }
+
   InvoiceHomeScreen(
     state = state,
+    settings = settings,
     scanned = scanned,
-    onScan = onScan,
+    selectedIds = selectedIds,
+    message = message,
+    onMessageShown = viewModel::consumeMessage,
+    onScan = { viewModel.start() },
+    onCancelScan = viewModel::cancelScan,
+    onToggleSelected = viewModel::toggleSelected,
+    onSelectAll = viewModel::selectAll,
+    onClearSelection = viewModel::clearSelection,
+    onPackAndShare = viewModel::packAndShare,
+    onCancelPack = viewModel::cancelPack,
+    onAdjust = onOpenSettings,
     onOpenSettings = onOpenSettings,
   )
+
+  (state as? ReviewUiState.Editing)?.let { editing ->
+    InvoiceEditDialog(
+      invoice = editing.invoice,
+      ordinal = editing.ordinal,
+      total = editing.total,
+      message = editing.message,
+      onSave = viewModel::save,
+      onAbandon = viewModel::abandon,
+      onCancelPack = viewModel::cancelPack,
+    )
+  }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InvoiceHomeScreen(
   state: ReviewUiState,
+  settings: InvoiceScanSettings,
   scanned: List<InvoicePreview>,
+  selectedIds: Set<String>,
+  message: String?,
+  onMessageShown: () -> Unit,
   onScan: () -> Unit,
+  onCancelScan: () -> Unit,
+  onToggleSelected: (String) -> Unit,
+  onSelectAll: () -> Unit,
+  onClearSelection: () -> Unit,
+  onPackAndShare: () -> Unit,
+  onCancelPack: () -> Unit,
+  onAdjust: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
-  Scaffold(
-    topBar = {
-      CenterAlignedTopAppBar(
-        title = { Text("发票管理") },
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            titleContentColor = MaterialTheme.colorScheme.primary,
-          ),
-        actions = {
-          TextButton(onClick = onOpenSettings) { Text("设置") }
-        },
-      )
-    },
-  ) { padding ->
-    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-      ScanStatusCard(state = state, scannedCount = scanned.size)
+  val snackbarHostState = remember { SnackbarHostState() }
+  LaunchedEffect(message) {
+    if (message != null) {
+      onMessageShown()
+      snackbarHostState.showSnackbar(message)
+    }
+  }
 
+  var batchMode by remember { mutableStateOf(false) }
+  val listColor = CardDefaults.cardColors().containerColor
+  val canPack =
+    scanned.isNotEmpty() &&
+      state !is ReviewUiState.Scanning &&
+      state !is ReviewUiState.Packing &&
+      state !is ReviewUiState.Editing
+
+  AppScaffold(
+    title = "发票管理",
+    snackbarHostState = snackbarHostState,
+    actions = { TextButton(onClick = onOpenSettings) { Text("设置") } },
+  ) { padding ->
+    LazyColumn(
+      modifier = Modifier.fillMaxSize().padding(padding),
+      contentPadding = PaddingValues(horizontal = Dimens.rowHorizontal, vertical = Dimens.rowVertical),
+    ) {
+      item { FilterCard(settings = settings, onAdjust = onAdjust) }
+      item { Spacer(Modifier.height(Dimens.xs)) }
+      item { ScanCard(state = state, onScan = onScan, onCancelScan = onCancelScan, onCancelPack = onCancelPack) }
+      item { Spacer(Modifier.height(Dimens.xs)) }
+      item {
+        ListHeaderSection(
+          batchMode = batchMode,
+          onBatchModeChange = {
+            batchMode = it
+            if (!it) onClearSelection()
+          },
+          onSelectAll = onSelectAll,
+          onClearSelection = onClearSelection,
+        )
+      }
       if (scanned.isEmpty()) {
-        Box(
-          modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            "还没有扫描记录，点击扫描",
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        item { EmptyInvoiceList(Modifier.heightIn(min = 220.dp)) }
+      } else {
+        item { InvoiceListHeader(showCheckbox = batchMode, containerColor = listColor) }
+        items(scanned, key = { it.stableId }) { invoice ->
+          InvoiceRow(
+            invoice = invoice,
+            showCheckbox = batchMode,
+            checked = invoice.stableId in selectedIds,
+            onToggle = { onToggleSelected(invoice.stableId) },
+            containerColor = listColor,
           )
         }
-      } else {
-        ListHeader(middleTitle = "项目", amountTitle = "金额")
-        LazyColumn(modifier = Modifier.weight(1f)) {
-          items(scanned, key = { it.stableId }) { invoice ->
-            InvoiceSummaryRow(invoice)
+      }
+      item {
+        ListFooter(
+          scanned = scanned,
+          selectedIds = selectedIds,
+          batchMode = batchMode,
+          packing = state is ReviewUiState.Packing,
+          canPack = canPack,
+          onPackAndShare = onPackAndShare,
+          onCancelPack = onCancelPack,
+        )
+      }
+      item { Spacer(Modifier.height(Dimens.xs)) }
+    }
+  }
+}
+
+// ------------------------------------------------------------------ 筛选条件
+
+@Composable
+private fun FilterCard(settings: InvoiceScanSettings, onAdjust: () -> Unit) {
+  Card(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.padding(Dimens.md), verticalArrangement = Arrangement.spacedBy(Dimens.xs)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("当前筛选条件", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onAdjust) {
+          ButtonIcon(Icons.Outlined.Settings)
+          Text("调整")
+        }
+      }
+      InfoLine("日期", rangeLabel(settings.range))
+      InfoLine("扫描范围", "最新 ${settings.limit} 封邮件")
+    }
+  }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(
+      label,
+      modifier = Modifier.width(72.dp),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(value, style = MaterialTheme.typography.bodyMedium)
+  }
+}
+
+internal fun rangeLabel(range: InvoiceScanRange): String =
+  when (range) {
+    InvoiceScanRange.All -> "不限"
+    InvoiceScanRange.Last5Days -> "最近 5 天"
+    InvoiceScanRange.Last7Days -> "最近 7 天"
+    is InvoiceScanRange.Between -> "${range.start} ~ ${range.end}"
+  }
+
+// ------------------------------------------------------------------ 收取发票
+
+@Composable
+private fun ScanCard(
+  state: ReviewUiState,
+  onScan: () -> Unit,
+  onCancelScan: () -> Unit,
+  onCancelPack: () -> Unit,
+) {
+  Card(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.padding(Dimens.md), verticalArrangement = Arrangement.spacedBy(Dimens.xs)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("收取发票", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.weight(1f))
+        if (state is ReviewUiState.Scanning) {
+          Text(
+            "扫描中…",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
+
+      when (state) {
+        is ReviewUiState.Scanning -> {
+          Text(state.stage, style = MaterialTheme.typography.bodyMedium)
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (state.total > 0) {
+              LinearProgressIndicator(
+                progress = { state.done.toFloat() / state.total },
+                modifier = Modifier.weight(1f),
+              )
+            } else {
+              LinearProgressIndicator(modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.width(Dimens.xs))
+            TextButton(onClick = onCancelScan) {
+              ButtonIcon(Icons.Outlined.Clear)
+              Text("取消扫描")
+            }
           }
         }
-        val totalCents = scanned.sumOf { it.amountCents?.toLong() ?: 0L }
-        val missing = scanned.count { it.amountCents == null }
-        TotalBar(
-          text = "合计 · 共 ${scanned.size} 张 · ${moneyLabel(totalCents)}",
-          trailing = if (missing > 0) "$missing 张金额未识别" else null,
-          trailingColor = MaterialTheme.colorScheme.error,
+
+        ReviewUiState.Packing -> {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+              "正在打包并准备分享…",
+              modifier = Modifier.weight(1f),
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onCancelPack) { Text("取消打包") }
+          }
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        is ReviewUiState.Failed -> {
+          Text(
+            state.message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+          Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
+            ButtonIcon(Icons.Outlined.Search)
+            Text("扫描邮箱")
+          }
+        }
+
+        else -> {
+          Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
+            ButtonIcon(Icons.Outlined.Search)
+            Text("扫描邮箱")
+          }
+        }
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------------ 发票列表
+
+@Composable
+private fun ListHeaderSection(
+  batchMode: Boolean,
+  onBatchModeChange: (Boolean) -> Unit,
+  onSelectAll: () -> Unit,
+  onClearSelection: () -> Unit,
+) {
+  Surface(
+    color = CardDefaults.cardColors().containerColor,
+    shape = RoundedCornerShape(topStart = Dimens.sm, topEnd = Dimens.sm),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column {
+      Text(
+        "发票列表",
+        modifier = Modifier.fillMaxWidth().padding(start = Dimens.md, end = Dimens.md, top = Dimens.sm),
+        style = MaterialTheme.typography.titleMedium,
+      )
+
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .clickable { onBatchModeChange(!batchMode) }
+            .padding(horizontal = Dimens.md, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("批量选择", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (batchMode) {
+          TextButton(onClick = onSelectAll) { Text("全选") }
+          TextButton(onClick = onClearSelection) { Text("全不选") }
+        }
+        Switch(
+          checked = batchMode,
+          onCheckedChange = onBatchModeChange,
         )
       }
-
-      Button(
-        onClick = onScan,
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-      ) { Text("扫描新发票") }
     }
   }
 }
 
 @Composable
-private fun ScanStatusCard(state: ReviewUiState, scannedCount: Int) {
-  Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-    Column(modifier = Modifier.padding(16.dp)) {
-      Text(
-        "扫描状态",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun EmptyInvoiceList(modifier: Modifier) {
+  Surface(
+    color = CardDefaults.cardColors().containerColor,
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(Dimens.lg),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(Dimens.xs),
+    ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Outlined.List,
+        contentDescription = null,
+        modifier = Modifier.size(64.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+      Spacer(Modifier.height(Dimens.xs))
       Text(
-        statusTitle(state, scannedCount),
+        "还没有扫描到发票。",
         style = MaterialTheme.typography.titleSmall,
+        textAlign = TextAlign.Center,
       )
-      statusDetail(state)?.let { detail ->
-        Text(
-          detail,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
+      Text(
+        "点击上面的 扫描邮箱 按钮开始扫描，或在设置里放宽筛选条件",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+      )
     }
   }
 }
 
-private fun statusTitle(state: ReviewUiState, scannedCount: Int): String =
-  when (state) {
-    ReviewUiState.Idle -> "未扫描"
-    is ReviewUiState.Scanning -> "扫描中"
-    is ReviewUiState.Editing -> "已扫描 $scannedCount 张"
-    is ReviewUiState.Preview -> "已扫描 $scannedCount 张"
-    ReviewUiState.Packing -> "正在打包"
-    is ReviewUiState.Done -> "最近打包完成"
-    is ReviewUiState.Failed -> "扫描未完成"
+@Composable
+private fun InvoiceListHeader(showCheckbox: Boolean, containerColor: androidx.compose.ui.graphics.Color) {
+  Surface(color = containerColor, modifier = Modifier.fillMaxWidth()) {
+    Column {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.rowHorizontal, vertical = Dimens.rowVertical),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (showCheckbox) Spacer(Modifier.width(Dimens.checkboxSlot + 4.dp))
+        Text(
+          "日期",
+          modifier = Modifier.width(Dimens.dateColumn),
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          "项目",
+          modifier = Modifier.weight(1f),
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          "金额",
+          modifier = Modifier.width(Dimens.amountColumn),
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.End,
+        )
+      }
+      HorizontalDivider()
+    }
   }
-
-private fun statusDetail(state: ReviewUiState): String? =
-  when (state) {
-    ReviewUiState.Idle -> null
-    is ReviewUiState.Scanning -> state.stage
-    is ReviewUiState.Editing -> "正在补全第 ${state.ordinal}/${state.total} 张：${state.invoice.fileName}"
-    is ReviewUiState.Preview -> "待打包：${state.plan.fileName}"
-    ReviewUiState.Packing -> "正在生成 ZIP…"
-    is ReviewUiState.Done ->
-      "${state.result.fileName} · ${state.result.entryNames.size} 张 · ${formatBytes(state.result.sizeBytes)}"
-    is ReviewUiState.Failed -> state.message
-  }
+}
 
 @Composable
-private fun InvoiceSummaryRow(invoice: InvoicePreview) {
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.Top,
+private fun InvoiceRow(
+  invoice: InvoicePreview,
+  showCheckbox: Boolean,
+  checked: Boolean,
+  onToggle: () -> Unit,
+  containerColor: androidx.compose.ui.graphics.Color,
+) {
+  RecordRow(
+    date = invoice.displayDate?.toString() ?: "未识别",
+    amountText = invoice.amountCents?.let { moneyLabel(it.toLong()) } ?: "未识别",
+    selected = checked,
+    batchMode = showCheckbox,
+    onToggle = onToggle,
+    modifier = Modifier.background(containerColor),
+    rowClick = if (showCheckbox) onToggle else null,
   ) {
     Text(
-      invoice.displayDate?.toString() ?: "未识别",
-      modifier = Modifier.width(88.dp),
-      style = MaterialTheme.typography.bodySmall,
-    )
-    Text(
       invoice.project ?: "未识别",
-      modifier = Modifier.weight(1f),
       style = MaterialTheme.typography.bodyMedium,
       maxLines = 2,
       overflow = TextOverflow.Ellipsis,
     )
-    Spacer(Modifier.width(8.dp))
-    Text(
-      invoice.amountCents?.let { moneyLabel(it.toLong()) } ?: "未识别",
-      modifier = Modifier.width(88.dp),
-      style = MaterialTheme.typography.bodyMedium,
-      textAlign = TextAlign.End,
-    )
   }
-  HorizontalDivider()
+}
+
+@Composable
+private fun ListFooter(
+  scanned: List<InvoicePreview>,
+  selectedIds: Set<String>,
+  batchMode: Boolean,
+  packing: Boolean,
+  canPack: Boolean,
+  onPackAndShare: () -> Unit,
+  onCancelPack: () -> Unit,
+) {
+  Surface(
+    color = CardDefaults.cardColors().containerColor,
+    shape = RoundedCornerShape(bottomStart = Dimens.sm, bottomEnd = Dimens.sm),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = Dimens.md)) {
+      if (scanned.isNotEmpty()) {
+        Text(
+          InvoiceSelection.summaryText(scanned, selectedIds, batchMode),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.md, vertical = Dimens.xs),
+          style = MaterialTheme.typography.titleSmall,
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.md),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Button(
+          onClick = onPackAndShare,
+          enabled = canPack,
+          modifier = Modifier.weight(1f),
+        ) {
+          ButtonIcon(Icons.Outlined.Share)
+          Text(if (packing) "正在打包…" else "打包并分享")
+        }
+        if (packing) {
+          Spacer(Modifier.width(Dimens.xs))
+          TextButton(onClick = onCancelPack) { Text("取消打包") }
+        }
+      }
+    }
+  }
 }
 
 private fun moneyLabel(cents: Long): String =
   "¥" + BigDecimal.valueOf(cents, 2).toPlainString()
 
-private fun formatBytes(bytes: Long): String =
-  when {
-    bytes >= 1024L * 1024L ->
-      BigDecimal.valueOf(bytes)
-        .divide(BigDecimal.valueOf(1024L * 1024L), 2, java.math.RoundingMode.HALF_UP)
-        .toPlainString() + " MB"
-    bytes >= 1024L ->
-      BigDecimal.valueOf(bytes)
-        .divide(BigDecimal.valueOf(1024L), 1, java.math.RoundingMode.HALF_UP)
-        .toPlainString() + " KB"
-    else -> "$bytes B"
-  }
-
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 private fun InvoiceHomePreview() {
+  val rows =
+    (0 until 12).map { index ->
+      preview("id-$index", "项目 $index", LocalDate.of(2026, 11, 20), 1000 + index)
+    }
   Theme {
     InvoiceHomeScreen(
       state = ReviewUiState.Idle,
-      scanned = emptyList(),
+      settings = InvoiceScanSettings(InvoiceScanRange.Last7Days, 200),
+      scanned = rows,
+      selectedIds = setOf("id-0"),
+      message = null,
+      onMessageShown = {},
       onScan = {},
+      onCancelScan = {},
+      onToggleSelected = {},
+      onSelectAll = {},
+      onClearSelection = {},
+      onPackAndShare = {},
+      onCancelPack = {},
+      onAdjust = {},
       onOpenSettings = {},
     )
   }
 }
+
+private fun preview(id: String, project: String, date: LocalDate, cents: Int): InvoicePreview =
+  InvoicePreview(
+    stableId = id,
+    contentHash = "hash-$id",
+    fileName = "$id.pdf",
+    project = project,
+    displayDate = date,
+    amountCents = cents,
+  )

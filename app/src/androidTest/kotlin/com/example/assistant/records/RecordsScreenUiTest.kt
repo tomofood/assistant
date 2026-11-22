@@ -3,6 +3,7 @@ package com.example.assistant.records
 import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -86,8 +87,9 @@ class RecordsScreenUiTest {
     compose.waitUntil(timeoutMillis = 10_000) { vm.state.value.visible.size == 2 }
     compose.waitForIdle()
 
-    compose.onNodeWithText("从 Excel 导入").assertIsDisplayed()
     compose.onNodeWithText("合计 · 共 2 条 · ¥1300.00").assertIsDisplayed()
+    compose.onNodeWithText("导出").assertIsDisplayed()
+    compose.onNodeWithText("新增").assertIsDisplayed()
     compose.onNodeWithText("甲公司").assertIsDisplayed()
     Log.i(TAG, "list rendered rows=${vm.state.value.visible.size}")
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.assistant.ui.theme.Dimens
 
 /**
  * 列表表头：日期 / 中间列 / 金额。列宽与字号由调用方决定，默认 88dp 与 labelMedium。
@@ -21,10 +22,10 @@ fun ListHeader(
   middleTitle: String,
   dateTitle: String = "日期",
   amountTitle: String = "金额",
-  dateWidth: Dp = 88.dp,
-  amountWidth: Dp = 88.dp,
+  dateWidth: Dp = Dimens.dateColumn,
+  amountWidth: Dp = Dimens.amountColumn,
 ) {
-  Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+  Row(modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.rowHorizontal, vertical = Dimens.rowVertical)) {
     Text(
       dateTitle,
       modifier = Modifier.width(dateWidth),

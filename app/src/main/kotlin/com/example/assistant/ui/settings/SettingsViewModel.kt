@@ -7,15 +7,20 @@ import androidx.lifecycle.viewModelScope
 import com.example.assistant.BuildConfig
 import com.example.assistant.backup.OssConnectionProbe
 import com.example.assistant.backup.OssProbe
+import com.example.assistant.data.settings.InvoiceScanSettings
+import com.example.assistant.data.settings.InvoiceScanSettingsStore
 import com.example.assistant.data.settings.RecordSettings
 import com.example.assistant.data.settings.RecordSettingsStore
+import com.example.assistant.data.settings.createInvoiceScanSettingsStore
 import com.example.assistant.data.settings.createRecordSettingsStore
+import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.mail.ImapCredentialValidator
 import com.example.assistant.mail.ImapCredentials
 import com.example.assistant.mail.ImapValidator
 import com.example.assistant.security.ImapCredentialStore
 import com.example.assistant.security.createImapCredentialStore
 import com.example.assistant.security.maskEmail
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal data class SettingsUiState(
@@ -42,6 +49,11 @@ internal data class SettingsUiState(
   val ossMessage: String? = null,
   val ossMessageIsError: Boolean = false,
   val wechatAppId: String = "",
+  val scanRange: InvoiceScanRange = InvoiceScanRange.All,
+  val scanLimitText: String = InvoiceScanSettings.DEFAULT_LIMIT.toString(),
+  val scanLimitError: Boolean = false,
+  val scanMessage: String? = null,
+  val scanMessageIsError: Boolean = false,
 )
 
 /**
@@ -54,6 +66,7 @@ internal data class SettingsUiState(
 internal class SettingsViewModel(
   private val imapStore: ImapCredentialStore,
   private val recordSettingsStore: RecordSettingsStore,
+  private val scanSettingsStore: InvoiceScanSettingsStore,
   private val imapValidator: ImapValidator,
   private val ossProbe: OssProbe,
   private val wechatAppId: String,
@@ -64,6 +77,12 @@ internal class SettingsViewModel(
 
   private var savedOssSecret: String = ""
 
+  /** 最近一次合法的 N：输入清空/越界时选范围，仍用这个值落盘。 */
+  private var lastValidScanLimit: Int = InvoiceScanSettings.DEFAULT_LIMIT
+
+  /** 连续点 Chip / 改 N 时按到达顺序串行写，避免旧值后落盘覆盖新值。 */
+  private val scanSaveMutex = Mutex()
+
   init {
     load()
   }
@@ -72,7 +91,9 @@ internal class SettingsViewModel(
     viewModelScope.launch {
       val imap = runCatching { imapStore.read() }.getOrNull()
       val oss = runCatching { recordSettingsStore.read() }.getOrNull()
+      val scan = runCatching { scanSettingsStore.read() }.getOrNull()
       savedOssSecret = oss?.secret.orEmpty()
+      lastValidScanLimit = scan?.limit ?: InvoiceScanSettings.DEFAULT_LIMIT
       _state.update {
         it.copy(
           loading = false,
@@ -84,6 +105,10 @@ internal class SettingsViewModel(
           ossSecret = "",
           ossSecretSaved = savedOssSecret.isNotEmpty(),
           wechatAppId = wechatAppId,
+          scanRange = scan?.range ?: InvoiceScanRange.All,
+          scanLimitText =
+            (scan?.limit ?: InvoiceScanSettings.DEFAULT_LIMIT).toString(),
+          scanLimitError = false,
         )
       }
     }
@@ -115,6 +140,69 @@ internal class SettingsViewModel(
 
   fun setOssSecret(value: String) {
     _state.update { it.copy(ossSecret = value, ossMessage = null) }
+  }
+
+  /** 选“不限 / 近 5 天 / 近 7 天”；“起止日期”必须走 [setScanBetween]。 */
+  fun setScanRange(range: InvoiceScanRange) {
+    if (range is InvoiceScanRange.Between) return
+    _state.update { it.copy(scanRange = range, scanMessage = null) }
+    persistScanSettings()
+  }
+
+  /** 选定起止日期后立即生效；两端都包含由 [InvoiceScanRange.Between] 保证。 */
+  fun setScanBetween(from: LocalDate, to: LocalDate) {
+    if (from.isAfter(to)) {
+      _state.update {
+        it.copy(scanMessage = "起始日期不能晚于结束日期", scanMessageIsError = true)
+      }
+      return
+    }
+    _state.update {
+      it.copy(scanRange = InvoiceScanRange.Between(from, to), scanMessage = null)
+    }
+    persistScanSettings()
+  }
+
+  /** 只接受纯数字；空串允许（清空重输），越界只标错不落盘。 */
+  fun setScanLimit(text: String) {
+    if (text.length > 4 || text.any { !it.isDigit() }) return
+    val value = text.toIntOrNull()
+    val outOfRange =
+      text.isNotEmpty() &&
+        (value == null ||
+          value !in InvoiceScanSettings.MIN_LIMIT..InvoiceScanSettings.MAX_LIMIT)
+    if (!outOfRange && value != null) lastValidScanLimit = value
+    _state.update {
+      it.copy(scanLimitText = text, scanLimitError = outOfRange, scanMessage = null)
+    }
+    persistScanSettings()
+  }
+
+  /** 把当前范围 + N 写进 DataStore；N 非法时不写，避免把半截输入存进去。 */
+  private fun persistScanSettings() {
+    viewModelScope.launch {
+      // 抢到锁后再取 state：连续点击时最后落盘的总是最新一次选择。
+      scanSaveMutex.withLock {
+        val current = _state.value
+        if (current.scanLimitError) return@withLock
+        val limit = current.scanLimitText.toIntOrNull() ?: lastValidScanLimit
+        val settings = InvoiceScanSettings(current.scanRange, limit)
+        runCatching {
+            withContext(ioDispatcher) { scanSettingsStore.save(settings) }
+          }
+          .onSuccess {
+            _state.update { it.copy(scanMessage = "已保存", scanMessageIsError = false) }
+          }
+          .onFailure { error ->
+            _state.update {
+              it.copy(
+                scanMessage = "保存失败：${error.javaClass.simpleName}",
+                scanMessageIsError = true,
+              )
+            }
+          }
+      }
+    }
   }
 
   /** 先验服务器，成功后才写加密存储。 */
@@ -249,6 +337,7 @@ internal class SettingsViewModel(
       return SettingsViewModel(
         imapStore = createImapCredentialStore(appContext),
         recordSettingsStore = createRecordSettingsStore(appContext),
+        scanSettingsStore = createInvoiceScanSettingsStore(appContext),
         imapValidator = ImapCredentialValidator(),
         ossProbe = OssConnectionProbe(),
         wechatAppId = BuildConfig.WECHAT_APP_ID,

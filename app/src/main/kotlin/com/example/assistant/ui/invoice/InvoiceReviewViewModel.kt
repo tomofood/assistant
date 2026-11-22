@@ -4,8 +4,10 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.assistant.data.settings.InvoiceScanSettings
+import com.example.assistant.data.settings.InvoiceScanSettingsStore
+import com.example.assistant.data.settings.createInvoiceScanSettingsStore
 import com.example.assistant.invoice.AmountSource
-import com.example.assistant.invoice.BundlePlan
 import com.example.assistant.invoice.BundleOutcome
 import com.example.assistant.invoice.BundleResult
 import com.example.assistant.invoice.InvoiceBundler
@@ -13,8 +15,8 @@ import com.example.assistant.invoice.InvoiceEditDraft
 import com.example.assistant.invoice.InvoiceEditSession
 import com.example.assistant.invoice.InvoiceEditSession.Companion.MISSING_FIELDS_MESSAGE
 import com.example.assistant.invoice.InvoicePreview
-import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.invoice.InvoiceSaveOutcome
+import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.invoice.missingFields
 import com.example.assistant.mail.ArchiveRetention
 import com.example.assistant.mail.InvoiceScanner
@@ -25,16 +27,24 @@ import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.share.ShareOutcome
 import com.example.assistant.share.shareCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** 发票打包向导的状态：扫描 → 逐张补全 → 打包前列表 → 打包结果。 */
+/**
+ * 发票首页的状态机：扫描 → （打包前补全）→ 打包并分享。
+ *
+ * 列表与勾选是常驻的：扫描结束后回到 [Idle]，列表仍保留；打包只处理勾选的行（未勾选=全部）。
+ * 补全弹窗只在点“打包并分享”后针对所选发票出现，完成后自动打包并拉起分享。
+ */
 sealed interface ReviewUiState {
   data object Idle : ReviewUiState
 
-  data class Scanning(val stage: String) : ReviewUiState
+  /** [done]/[total] 仅在下载附件阶段有值，用于“第 x/y 个附件”。 */
+  data class Scanning(val stage: String, val done: Int = 0, val total: Int = 0) : ReviewUiState
 
   /** 正在补全第 [ordinal]/[total] 张；[message] 非空表示保存被拦下。 */
   data class Editing(
@@ -44,105 +54,228 @@ sealed interface ReviewUiState {
     val message: String? = null,
   ) : ReviewUiState
 
-  data class Preview(val rows: List<InvoicePreview>, val plan: BundlePlan) : ReviewUiState
-
   data object Packing : ReviewUiState
-
-  data class Done(val result: BundleResult) : ReviewUiState
 
   data class Failed(val message: String) : ReviewUiState
 }
 
 /**
- * 打包向导的编排：扫描 → 强制补全 → 列表 → ZIP。
+ * 发票首页的编排：扫描、打包前强制补全、打包并分享。
  *
- * 只做流程与状态，不含任何 UI；编辑规则、命名规则、ZIP 写法分别在
- * [InvoiceEditSession] 与 [InvoiceBundler] 里，可单独测。
+ * 只做流程与状态，不含 UI；编辑规则、文件名、ZIP 写法分别在 [InvoiceEditSession] 与 [InvoiceBundler]。
  *
- * 临时文件生命周期（README §4.5.5）：`beginRun()` 在扫描前清 invoices/extracted/archives；
- * 分享成功 90 秒后删 ZIP、失败保留供再次分享、取消立即删；本轮结束 `endRun()` 清
- * invoices/extracted；`exports/` 永不触碰。编辑只改内存对象。
+ * 临时文件生命周期（README §4.5.5）：`beginRun()` 扫描前清 invoices/extracted/archives；
+ * 分享受理成功 90 秒后删 ZIP、失败保留；`endRun()` 在打包分享结束后清 invoices/extracted。
  */
 class InvoiceReviewViewModel(
   private val scanner: InvoiceScanner,
   filesDir: java.io.File,
   private val shareCoordinator: ShareCoordinator,
+  private val scanSettingsStore: InvoiceScanSettingsStore,
 ) : ViewModel() {
   private val bundler = InvoiceBundler(scanner.invoicesDir, java.io.File(filesDir, "archives"))
 
   private val _state = MutableStateFlow<ReviewUiState>(ReviewUiState.Idle)
   val state: StateFlow<ReviewUiState> = _state.asStateFlow()
 
-  /** 最近一次扫描保留的发票；发票 tab 用它渲染简表，不参与打包逻辑。 */
+  /** 最近一次扫描保留的发票；列表卡直接读它。 */
   private val _scanned = MutableStateFlow<List<InvoicePreview>>(emptyList())
   val scanned: StateFlow<List<InvoicePreview>> = _scanned.asStateFlow()
 
-  private val _shareOutcome = MutableStateFlow<ShareOutcome?>(null)
-  val shareOutcome: StateFlow<ShareOutcome?> = _shareOutcome.asStateFlow()
+  /** 勾选的 stableId；空集合表示“全部”，打包与统计都按这个口径。 */
+  private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
+  val selectedIds: StateFlow<Set<String>> = _selectedIds.asStateFlow()
 
-  private val _sharing = MutableStateFlow(false)
-  val sharing: StateFlow<Boolean> = _sharing.asStateFlow()
+  /** 设置页保存的扫描默认值；首页筛选卡展示，扫描时作为默认参数。 */
+  private val _scanDefaults = MutableStateFlow(InvoiceScanSettings())
+  val scanDefaults: StateFlow<InvoiceScanSettings> = _scanDefaults.asStateFlow()
+
+  /** 本次扫描实际使用的参数（临时覆盖后也记录在这里）。 */
+  private val _lastScan = MutableStateFlow<InvoiceScanSettings?>(null)
+  val lastScan: StateFlow<InvoiceScanSettings?> = _lastScan.asStateFlow()
+
+  /** 一次性轻提示；UI 展示后调用 [consumeMessage]。 */
+  private val _message = MutableStateFlow<String?>(null)
+  val message: StateFlow<String?> = _message.asStateFlow()
 
   private var session: InvoiceEditSession? = null
   private var dialogTotal = 0
   private var dialogShown = 0
 
-  /** 本轮打包出的 ZIP；reset/onCleared 决定立即删还是等 90 秒定时器。 */
+  private var scanCancellation: ReadCancellation? = null
+  private var scanJob: Job? = null
+  private var packCancellation: ReadCancellation? = null
+  private var packJob: Job? = null
+
+  /** 最近一次打包出的 ZIP；分享成功后交给 [ArchiveRetention]，置 null。 */
   private var currentArchive: java.io.File? = null
 
-  /** 扫描并进入补全流程。重复调用会被忽略。 */
-  fun start(limit: Int = DEFAULT_LIMIT, range: InvoiceScanRange = InvoiceScanRange.All) {
-    if (_state.value is ReviewUiState.Scanning || _state.value is ReviewUiState.Packing) return
+  init {
+    refreshScanDefaults()
+  }
+
+  /** 从设置页重新读取默认值；首页 resume 时调用，设置页刚改过也能立即生效。 */
+  fun refreshScanDefaults() {
     viewModelScope.launch {
-      try {
-        _shareOutcome.value = null
-        _sharing.value = false
-        _scanned.value = emptyList()
-        _state.value = ReviewUiState.Scanning("清理上次批次…")
-        // 上一轮的 ZIP 会随 beginRun 一起清掉，先收掉可能还在跑的延迟删除定时器。
-        currentArchive?.let { ArchiveRetention.process.keep(it) }
-        currentArchive = null
-        scanner.beginRun()
-        val cancellation = ReadCancellation()
+      val saved = runCatching { scanSettingsStore.read() }.getOrNull() ?: return@launch
+      _scanDefaults.value = saved
+    }
+  }
 
-        _state.value = ReviewUiState.Scanning("连接邮箱…")
-        val uids = scanner.fetchRecentMessages(limit = limit, range = range, cancellation = cancellation)
+  /** 开始扫描。默认参数来自设置页；显式值仅用于测试/后续入口覆盖。 */
+  fun start(limit: Int? = null, range: InvoiceScanRange? = null) {
+    val current = _state.value
+    if (current is ReviewUiState.Scanning ||
+      current is ReviewUiState.Packing ||
+      current is ReviewUiState.Editing
+    ) {
+      return
+    }
+    _state.value = ReviewUiState.Scanning("读取扫描设置…")
+    scanJob =
+      viewModelScope.launch {
+        try {
+          val saved = runCatching { scanSettingsStore.read() }.getOrNull()
+          if (saved != null) _scanDefaults.value = saved
+          val effective = (saved ?: _scanDefaults.value).withOverrides(limit, range)
+          _lastScan.value = effective
+          Log.i(
+            TAG,
+            "scan start limit=${effective.limit} range=${effective.range} " +
+              "overrides=${limit != null || range != null}",
+          )
 
-        _state.value = ReviewUiState.Scanning("下载附件…")
-        val previews = scanner.uidFetchMessages(uids, cancellation)
-        val downloaded = scanner.downloadAttachments(previews, cancellation)
+          // 扫描期间保留上一批结果；只有扫描成功后才替换，取消/失败不丢已扫描列表。
+          _message.value = null
+          session = null
+          currentArchive?.let { ArchiveRetention.process.keep(it) }
+          currentArchive = null
 
-        _state.value = ReviewUiState.Scanning("分组…")
-        val group = scanner.groupAttachments(downloaded)
+          val cancellation = ReadCancellation()
+          scanCancellation = cancellation
+          fun stage(text: String, done: Int = 0, total: Int = 0) {
+            if (!cancellation.isCancelled) _state.value = ReviewUiState.Scanning(text, done, total)
+          }
+          scanner.beginRun()
 
-        _state.value = ReviewUiState.Scanning("读取 OFD/XML 字段…")
-        val withMetadata = scanner.parseMetadata(group.invoices)
+          stage("连接邮箱…")
+          val uids =
+            scanner.fetchRecentMessages(
+              limit = effective.limit,
+              range = effective.range,
+              cancellation = cancellation,
+            )
 
-        _state.value = ReviewUiState.Scanning("解析 PDF 字段…")
-        val invoices = scanner.parsePdf(withMetadata)
-        _scanned.value = invoices
+          stage("读取邮件…")
+          val previews = scanner.uidFetchMessages(uids, cancellation)
 
-        val editSession = InvoiceEditSession(invoices)
-        session = editSession
-        dialogTotal = editSession.pendingCount()
-        dialogShown = 0
-        Log.i(
-          TAG,
-          "scan done invoices=${invoices.size} pending=$dialogTotal " +
-            "abandoned=0 nullFields=${
-              editSession.pending().joinToString { "${it.fileName}:${it.missingFields().map { f -> f.label }}" }
-            }",
-        )
-        advance()
-      } catch (cancelled: ReadCancelledException) {
-        _state.value = ReviewUiState.Failed("已取消读取")
-      } catch (cancelled: CancellationException) {
-        _state.value = ReviewUiState.Failed("已取消读取")
-      } catch (error: Exception) {
-        Log.w(TAG, "scan failed: ${error.javaClass.simpleName}: ${error.message}")
-        _state.value = ReviewUiState.Failed("扫描失败：${error.javaClass.simpleName}")
+          stage("下载附件…", 0, previews.size)
+          val downloaded =
+            scanner.downloadAttachments(previews, cancellation) { done, total ->
+              stage("正在下载第 $done/$total 个附件", done, total)
+            }
+
+          stage("分组…")
+          val group = scanner.groupAttachments(downloaded)
+
+          stage("读取 OFD/XML 字段…")
+          val withMetadata = scanner.parseMetadata(group.invoices)
+
+          stage("解析 PDF 字段…")
+          val invoices = scanner.parsePdf(withMetadata)
+          _scanned.value = invoices
+          _selectedIds.value = emptySet()
+
+          Log.i(
+            TAG,
+            "scan done invoices=${invoices.size} " +
+              "pending=${invoices.count { it.missingFields().isNotEmpty() }}",
+          )
+          _state.value = ReviewUiState.Idle
+        } catch (cancelled: ReadCancelledException) {
+          _state.value = ReviewUiState.Idle
+        } catch (cancelled: CancellationException) {
+          _state.value = ReviewUiState.Idle
+        } catch (error: Exception) {
+          Log.w(TAG, "scan failed: ${error.javaClass.simpleName}: ${error.message}")
+          _state.value = ReviewUiState.Failed("扫描失败：${error.javaClass.simpleName}")
+        } finally {
+          scanCancellation = null
+          scanJob = null
+        }
+      }
+  }
+
+  /** 取消扫描：关掉 IMAP 连接并取消协程，立即回到可重扫状态。 */
+  fun cancelScan() {
+    if (_state.value !is ReviewUiState.Scanning) return
+    Log.i(TAG, "scan cancel requested")
+    scanCancellation?.cancel()
+    scanJob?.cancel()
+    _state.value = ReviewUiState.Idle
+    _message.value = "已取消扫描"
+  }
+
+  /** 取消本轮打包：保留 scanned（含本次已保存的编辑），半成品 ZIP 由打包器删除。 */
+  fun cancelPack() {
+    val current = _state.value
+    if (current !is ReviewUiState.Editing && current !is ReviewUiState.Packing) return
+    Log.i(TAG, "pack cancel requested state=${current::class.simpleName}")
+
+    // 补全中取消：把已保存的字段合并回列表；被放弃的行也保留（整轮已取消）。
+    session?.let { editSession ->
+      val updated = editSession.retained.associateBy { it.stableId }
+      if (updated.isNotEmpty()) {
+        _scanned.value = _scanned.value.map { updated[it.stableId] ?: it }
       }
     }
+    session = null
+    packCancellation?.cancel()
+    packJob?.cancel()
+    packCancellation = null
+    packJob = null
+    currentArchive?.let { ArchiveRetention.process.deleteNow(it) }
+    currentArchive = null
+    _state.value = ReviewUiState.Idle
+    _message.value = "已取消打包"
+  }
+
+  fun toggleSelected(stableId: String) {
+    _selectedIds.update { if (stableId in it) it - stableId else it + stableId }
+  }
+
+  fun selectAll() {
+    _selectedIds.value = _scanned.value.map { it.stableId }.toSet()
+  }
+
+  fun clearSelection() {
+    _selectedIds.value = emptySet()
+  }
+
+  /** 打包并分享：先对所选发票逐张补全，再直接打包、拉起分享。 */
+  fun packAndShare() {
+    val current = _state.value
+    if (current is ReviewUiState.Scanning ||
+      current is ReviewUiState.Packing ||
+      current is ReviewUiState.Editing
+    ) {
+      return
+    }
+    val all = _scanned.value
+    if (all.isEmpty()) return
+    val selected = _selectedIds.value
+    val rows = InvoiceSelection.rows(all, selected)
+    if (rows.isEmpty()) return
+
+    val editSession = InvoiceEditSession(rows)
+    session = editSession
+    dialogTotal = editSession.pendingCount()
+    dialogShown = 0
+    Log.i(
+      TAG,
+      "pack requested rows=${rows.size} pending=$dialogTotal selected=${selected.size}",
+    )
+    advance()
   }
 
   /** 保存当前编辑框。字段不全时留在原地并给出提示。 */
@@ -153,7 +286,8 @@ class InvoiceReviewViewModel(
       is InvoiceSaveOutcome.Incomplete -> {
         Log.i(
           TAG,
-          "edit blocked file=${current.invoice.fileName} missing=${outcome.missing.map { it.label }}",
+          "edit blocked file=${current.invoice.fileName} " +
+            "missing=${outcome.missing.map { it.label }}",
         )
         _state.value = current.copy(message = MISSING_FIELDS_MESSAGE)
       }
@@ -163,7 +297,8 @@ class InvoiceReviewViewModel(
         }
         advance()
       }
-      is InvoiceSaveOutcome.Unknown -> _state.value = ReviewUiState.Failed("发票已不在队列：${outcome.stableId}")
+      is InvoiceSaveOutcome.Unknown ->
+        _state.value = ReviewUiState.Failed("发票已不在队列：${outcome.stableId}")
     }
   }
 
@@ -174,94 +309,15 @@ class InvoiceReviewViewModel(
     advance()
   }
 
-  /** 打包前列表确认后开始打包。 */
-  fun pack() {
-    val editSession = session ?: return
-    val rows = editSession.retained
-    _state.value = ReviewUiState.Packing
-    viewModelScope.launch {
-      try {
-        when (val outcome = bundler.build(rows)) {
-          is BundleOutcome.Success -> {
-            currentArchive = outcome.result.file
-            _state.value = ReviewUiState.Done(outcome.result)
-          }
-          is BundleOutcome.Rejected -> _state.value = ReviewUiState.Failed(outcome.reason)
-          is BundleOutcome.Failed -> _state.value = ReviewUiState.Failed(outcome.reason)
-        }
-      } catch (cancelled: CancellationException) {
-        _state.value = ReviewUiState.Failed("打包已取消，半成品已删除")
-      } catch (error: Exception) {
-        _state.value = ReviewUiState.Failed("打包失败：${error.javaClass.simpleName}")
-      }
-    }
+  fun consumeMessage() {
+    _message.value = null
   }
 
-  /** 分享当前 ZIP：优先微信会话，失败回退系统面板；结果写进 [shareOutcome]。 */
-  fun share() {
-    val done = _state.value as? ReviewUiState.Done ?: return
-    if (_sharing.value) return
-    _sharing.value = true
-    viewModelScope.launch {
-      try {
-        // 分享在主线程执行：sendReq 是轻量 binder 调用，系统 chooser 的 startActivity 也应在主线程。
-        val outcome =
-          runCatching { shareCoordinator.share(done.result.file) }
-            .getOrElse { error ->
-              ShareOutcome(
-                channel = ShareChannel.SYSTEM,
-                accepted = false,
-                reason = "分享异常：${error.javaClass.simpleName}",
-                message = "分享异常：${error.javaClass.simpleName}",
-              )
-            }
-        _shareOutcome.value = outcome
-        // 受理成功 → 90 秒后删（微信/面板返回后才读）；失败 → 留文件供「再次分享」。
-        if (outcome.accepted) {
-          ArchiveRetention.process.scheduleDeleteAfterShare(done.result.file)
-        } else {
-          ArchiveRetention.process.keep(done.result.file)
-        }
-        Log.i(
-          TAG,
-          "share channel=${outcome.channel} accepted=${outcome.accepted} " +
-            "reason=${outcome.reason} file=${done.result.fileName}",
-        )
-      } finally {
-        _sharing.value = false
-        // 本轮结束：invoices/extracted 是运行期暂存，archives 留给保留策略。
-        scanner.endRun()
-      }
-    }
-  }
-
-  /** 回到起点，重新扫描。取消本轮：没分享过的 ZIP 立即删，已分享的交给 90 秒定时器。 */
-  fun reset() {
-    val archive = currentArchive
-    if (archive != null) {
-      if (_shareOutcome.value == null) {
-        ArchiveRetention.process.deleteNow(archive)
-      } else {
-        ArchiveRetention.process.keep(archive)
-      }
-    }
-    currentArchive = null
-    scanner.endRun()
-    session = null
-    dialogTotal = 0
-    dialogShown = 0
-    _shareOutcome.value = null
-    _sharing.value = false
-    _scanned.value = emptyList()
-    _state.value = ReviewUiState.Idle
-  }
-
-  /** 页面销毁即离开本轮：未分享的 ZIP 立即删，已分享的等 90 秒定时器（进程级 scope 不受影响）。 */
+  /** 页面销毁：本轮未分享的 ZIP 立即删；临时目录清空。 */
   override fun onCleared() {
-    val archive = currentArchive
-    if (archive != null && _shareOutcome.value == null) {
-      ArchiveRetention.process.deleteNow(archive)
-    }
+    packCancellation?.cancel()
+    packJob?.cancel()
+    currentArchive?.let { ArchiveRetention.process.deleteNow(it) }
     currentArchive = null
     scanner.endRun()
     super.onCleared()
@@ -270,42 +326,127 @@ class InvoiceReviewViewModel(
   private fun advance() {
     val editSession = session ?: return
     val next = editSession.nextPending()
-    if (next == null) {
-      val rows = editSession.retained
-      val leftover = rows.filter { it.missingFields().isNotEmpty() }
-      if (leftover.isNotEmpty()) {
-        Log.w(TAG, "preview 仍有 ${leftover.size} 张字段为 null：${leftover.map { it.fileName }}")
-      }
-      _scanned.value = rows
-      val plan = bundler.plan(rows)
+    if (next != null) {
+      dialogShown++
       Log.i(
         TAG,
-        "preview rows=${rows.size} planned=${plan.fileName} total=${plan.totalCents} " +
-          "missingAmount=${plan.missingAmountCount} abandoned=${editSession.abandoned.size}",
+        "edit dialog $dialogShown/$dialogTotal file=${next.fileName} " +
+          "missing=${next.missingFields().map { it.label }}",
       )
-      _state.value = ReviewUiState.Preview(rows, plan)
+      _state.value = ReviewUiState.Editing(next, dialogShown, dialogTotal, null)
       return
     }
-    dialogShown++
+
+    // 补全（或放弃）结束：把编辑结果合并回整张列表（未勾选的行保留），再打包所选的行。
+    val rows = editSession.retained
+    val updatedById = rows.associateBy { it.stableId }
+    val abandonedIds = editSession.abandoned.map { it.stableId }.toSet()
+    _scanned.value =
+      _scanned.value.mapNotNull { invoice ->
+        when {
+          invoice.stableId in updatedById -> updatedById[invoice.stableId]
+          invoice.stableId in abandonedIds -> null
+          else -> invoice
+        }
+      }
+    _selectedIds.value = emptySet()
+    val leftover = rows.filter { it.missingFields().isNotEmpty() }
+    if (leftover.isNotEmpty()) {
+      Log.w(TAG, "pack 仍有 ${leftover.size} 张字段为 null：${leftover.map { it.fileName }}")
+    }
+    packAndShareRows(rows, editSession.abandoned.size)
+  }
+
+  private fun packAndShareRows(rows: List<InvoicePreview>, abandoned: Int) {
+    if (rows.isEmpty()) {
+      session = null
+      _state.value = ReviewUiState.Idle
+      _message.value = "没有可打包的发票"
+      return
+    }
+    _state.value = ReviewUiState.Packing
+    val cancellation = ReadCancellation()
+    packCancellation = cancellation
+    packJob =
+      viewModelScope.launch {
+        try {
+          when (val outcome = bundler.build(rows, cancellation)) {
+            is BundleOutcome.Success -> {
+              session = null
+              shareAfterPack(outcome.result, cancellation)
+            }
+            is BundleOutcome.Rejected -> {
+              session = null
+              _state.value = ReviewUiState.Failed(outcome.reason)
+            }
+            is BundleOutcome.Failed -> {
+              session = null
+              _state.value = ReviewUiState.Failed(outcome.reason)
+            }
+          }
+          Log.i(TAG, "pack done abandoned=$abandoned rows=${rows.size}")
+        } catch (cancelled: CancellationException) {
+          // cancelPack 已把状态置 Idle；这里只兜底“协程被外部取消”的情况。
+          if (_state.value is ReviewUiState.Packing) {
+            _state.value = ReviewUiState.Idle
+            _message.value = "已取消打包"
+          }
+        } catch (error: Exception) {
+          Log.w(TAG, "pack failed: ${error.javaClass.simpleName}: ${error.message}")
+          _state.value = ReviewUiState.Failed("打包失败：${error.javaClass.simpleName}")
+        } finally {
+          packCancellation = null
+          packJob = null
+        }
+      }
+  }
+
+  /** 打包成功后立即分享；分享受理则 90 秒后删 ZIP，否则保留文件并提示原因。 */
+  private fun shareAfterPack(result: BundleResult, cancellation: ReadCancellation) {
+    if (cancellation.isCancelled) {
+      result.file.delete()
+      _state.value = ReviewUiState.Idle
+      return
+    }
+    currentArchive = result.file
+    val outcome =
+      runCatching { shareCoordinator.share(result.file) }
+        .getOrElse { error ->
+          ShareOutcome(
+            channel = ShareChannel.SYSTEM,
+            accepted = false,
+            reason = "分享异常：${error.javaClass.simpleName}",
+            message = "分享异常：${error.javaClass.simpleName}",
+          )
+        }
+
+    val count = result.plan.pdfCount
+    if (outcome.accepted) {
+      ArchiveRetention.process.scheduleDeleteAfterShare(result.file)
+      currentArchive = null
+      _message.value = "已打包 $count 张"
+    } else {
+      ArchiveRetention.process.keep(result.file)
+      _message.value = "已打包 $count 张，分享失败：${outcome.reason ?: "未知原因"}"
+    }
     Log.i(
       TAG,
-      "edit dialog $dialogShown/$dialogTotal file=${next.fileName} " +
-        "missing=${next.missingFields().map { it.label }}",
+      "share channel=${outcome.channel} accepted=${outcome.accepted} " +
+        "reason=${outcome.reason} file=${result.fileName}",
     )
-    _state.value = ReviewUiState.Editing(next, dialogShown, dialogTotal, null)
+    _state.value = ReviewUiState.Idle
+    scanner.endRun()
   }
 
   companion object {
     const val TAG = "InvoiceReview"
-
-    /** 应用内一次最多看最近这么多封邮件，够覆盖一个季度。 */
-    const val DEFAULT_LIMIT = 200
 
     fun from(context: Context): InvoiceReviewViewModel =
       InvoiceReviewViewModel(
         scanner = InvoiceScanner.fromStore(context),
         filesDir = context.applicationContext.filesDir,
         shareCoordinator = shareCoordinator(context),
+        scanSettingsStore = createInvoiceScanSettingsStore(context.applicationContext),
       )
   }
 }

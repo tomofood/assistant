@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.assistant.BuildConfig
 import com.example.assistant.backup.OssConnectionProbe
+import com.example.assistant.data.settings.createInvoiceScanSettingsStore
 import com.example.assistant.data.settings.createRecordSettingsStore
 import com.example.assistant.mail.ImapCredentialValidator
 import com.example.assistant.security.createImapCredentialStore
@@ -48,6 +49,7 @@ class SettingsDeviceTest {
       SettingsViewModel(
         imapStore = imapStore,
         recordSettingsStore = settingsStore,
+        scanSettingsStore = createInvoiceScanSettingsStore(context),
         imapValidator = ImapCredentialValidator(),
         ossProbe = OssConnectionProbe(),
         wechatAppId = BuildConfig.WECHAT_APP_ID,

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,10 +67,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Create
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import com.example.assistant.ui.components.AppConfirmDialog
+import com.example.assistant.ui.components.AppEditDialog
+import com.example.assistant.ui.components.AppScaffold
+import com.example.assistant.ui.components.ButtonIcon
 import com.example.assistant.ui.components.BatchToolbar
 import com.example.assistant.ui.components.FilterCard
 import com.example.assistant.ui.components.ListHeader
+import com.example.assistant.ui.components.RecordRow
 import com.example.assistant.ui.components.TotalBar
+import com.example.assistant.ui.theme.Dimens
 import com.example.assistant.records.ExportTemplate
 import com.example.assistant.records.LocationSuggestion
 import com.example.assistant.records.RecordCategory
@@ -125,41 +141,50 @@ fun RecordsScreen(
       }
     }
 
-  Column(modifier = Modifier.fillMaxSize()) {
-    CenterAlignedTopAppBar(
-      title = { Text("工作记录") },
-      actions = {
-        TextButton(
-          onClick = {
-            showBackupDialog = true
-            viewModel.refreshBackupStatus()
-          },
-        ) { Text("云备份") }
-        TextButton(
-          onClick = {
-            exportSelectedMode = false
-            showExportPicker = true
-            viewModel.refreshTemplates()
-          },
-          enabled = !state.batchMode && state.visible.isNotEmpty() && !state.exporting,
-        ) { Text(if (state.exporting) "导出中…" else "导出") }
-        TextButton(onClick = viewModel::openCreate, enabled = !state.batchMode) { Text("新增") }
-        TextButton(onClick = onOpenTemplates) { Text("导出模板") }
-      },
-    )
+  var menuExpanded by remember { mutableStateOf(false) }
+  var exportMenuExpanded by remember { mutableStateOf(false) }
 
+  AppScaffold(
+    title = "工作记录",
+    actions = {
+      TextButton(
+        onClick = {
+          showBackupDialog = true
+          viewModel.refreshBackupStatus()
+        },
+      ) {
+        ButtonIcon(Icons.Outlined.Refresh)
+        Text("云备份")
+      }
+      Box {
+        IconButton(onClick = { menuExpanded = true }) {
+          Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+        }
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+          DropdownMenuItem(
+            text = { Text(if (state.importBusy) "导入中…" else "从 Excel 导入") },
+            enabled = !state.batchMode && !state.importBusy,
+            onClick = {
+              menuExpanded = false
+              importLauncher.launch(OPEN_XLSX_MIME)
+            },
+          )
+        }
+      }
+    },
+  ) { padding ->
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.md, vertical = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      TextButton(
-        onClick = { importLauncher.launch(OPEN_XLSX_MIME) },
-        enabled = !state.batchMode && !state.importBusy,
-        contentPadding = PaddingValues(horizontal = 4.dp),
-      ) { Text(if (state.importBusy) "导入中…" else "从 Excel 导入") }
-      Spacer(Modifier.weight(1f))
+      Icon(
+        imageVector = Icons.AutoMirrored.Outlined.List,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp).padding(end = Dimens.xs),
+      )
       Text("批量选择", style = MaterialTheme.typography.titleSmall)
-      Spacer(Modifier.width(8.dp))
+      Spacer(Modifier.weight(1f))
       Switch(checked = state.batchMode, onCheckedChange = viewModel::setBatchMode)
     }
 
@@ -184,7 +209,7 @@ fun RecordsScreen(
       Surface(tonalElevation = 1.dp) {
         Text(
           message,
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.md, vertical = 6.dp),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 2,
@@ -198,6 +223,7 @@ fun RecordsScreen(
       summary = state.summary,
       expanded = state.filterExpanded,
       onToggle = viewModel::toggleFilterExpanded,
+      onReset = viewModel::resetFilters,
     ) {
       RecordFilterFields(
         state = state,
@@ -217,7 +243,6 @@ fun RecordsScreen(
             else state.filter.reasons + reason
           viewModel.setReasons(next)
         },
-        onReset = viewModel::resetFilters,
       )
     }
     HorizontalDivider()
@@ -229,13 +254,25 @@ fun RecordsScreen(
         }
 
       state.visible.isEmpty() ->
-        Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-          Text(
-            if (state.records.isEmpty()) "还没有工作记录，点右上角「新增」录入。"
-            else "没有符合筛选条件的记录。",
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+          Column(
+            modifier = Modifier.padding(Dimens.lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Dimens.xs),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Create,
+              contentDescription = null,
+              modifier = Modifier.size(64.dp),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+              if (state.records.isEmpty()) "还没有工作记录，点下方「新增」录入。"
+              else "没有符合筛选条件的记录。",
+              textAlign = TextAlign.Center,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
 
       else -> {
@@ -243,23 +280,102 @@ fun RecordsScreen(
         LazyColumn(modifier = Modifier.weight(1f)) {
           items(state.visible, key = { it.id }) { record ->
             RecordRow(
-              record = record,
-              batchMode = state.batchMode,
+              date = dateLabel(record.date),
+              amountText = moneyLabel(record.feeCents.toLong()),
               selected = record.id in state.selectedIds,
-              onClick = {
+              batchMode = state.batchMode,
+              onToggle = { viewModel.toggleSelection(record.id) },
+              rowClick = {
                 if (state.batchMode) viewModel.toggleSelection(record.id) else viewModel.openEdit(record)
               },
-            )
+            ) {
+              Text(
+                record.company.ifBlank { "—" },
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                listOf(record.location, record.category, record.reason)
+                  .filter { it.isNotBlank() }
+                  .joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (record.note.isNotBlank()) {
+                Text(
+                  record.note,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
           }
         }
       }
     }
 
-    TotalBar(
-      text = totalLine(state.totals.count, state.totals.feeCents),
-      trailing = if (state.filterActive) "已筛选" else null,
-      trailingColor = MaterialTheme.colorScheme.primary,
-    )
+    Surface(tonalElevation = 3.dp) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.sm, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            totalLine(state.totals.count, state.totals.feeCents),
+            style = MaterialTheme.typography.titleSmall,
+          )
+          if (state.filterActive) {
+            Text(
+              "已筛选",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+        Box {
+          TextButton(
+            onClick = { exportMenuExpanded = true },
+            enabled = !state.batchMode && state.visible.isNotEmpty() && !state.exporting,
+          ) {
+            ButtonIcon(Icons.Outlined.KeyboardArrowDown)
+            Text(if (state.exporting) "导出中…" else "导出")
+          }
+          DropdownMenu(
+            expanded = exportMenuExpanded,
+            onDismissRequest = { exportMenuExpanded = false },
+          ) {
+            DropdownMenuItem(
+              text = { Text("导出当前筛选") },
+              enabled = state.visible.isNotEmpty(),
+              onClick = {
+                exportMenuExpanded = false
+                exportSelectedMode = false
+                showExportPicker = true
+                viewModel.refreshTemplates()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("导出模板…") },
+              onClick = {
+                exportMenuExpanded = false
+                onOpenTemplates()
+              },
+            )
+          }
+        }
+        Spacer(Modifier.width(Dimens.xs))
+        Button(onClick = viewModel::openCreate, enabled = !state.batchMode) {
+          ButtonIcon(Icons.Outlined.Add)
+          Text("新增")
+        }
+      }
+    }
+    }
   }
 
   if (showRangePicker) {
@@ -297,48 +413,30 @@ fun RecordsScreen(
   }
 
   if (showRestoreConfirm) {
-    AlertDialog(
-      onDismissRequest = { showRestoreConfirm = false },
-      title = { Text("从云端恢复") },
-      text = {
-        Text("会替换本地全部 ${state.records.size} 条工作记录，且不提供回退。确定继续？")
+    AppConfirmDialog(
+      title = "从云端恢复",
+      text = "会替换本地全部 ${state.records.size} 条工作记录，且不提供回退。确定继续？",
+      confirmText = "恢复",
+      destructive = true,
+      onConfirm = {
+        showRestoreConfirm = false
+        viewModel.restoreNow()
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            showRestoreConfirm = false
-            viewModel.restoreNow()
-          }
-        ) {
-          Text("恢复", color = MaterialTheme.colorScheme.error)
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showRestoreConfirm = false }) { Text("取消") }
-      },
+      onDismiss = { showRestoreConfirm = false },
     )
   }
 
   if (showDeleteConfirm) {
-    AlertDialog(
-      onDismissRequest = { showDeleteConfirm = false },
-      title = { Text("删除所选") },
-      text = {
-        Text("确定删除当前筛选结果中选中的 ${state.selectedVisible.size} 条？删除后不可恢复。")
+    AppConfirmDialog(
+      title = "删除所选",
+      text = "确定删除当前筛选结果中选中的 ${state.selectedVisible.size} 条？删除后不可恢复。",
+      confirmText = "删除",
+      destructive = true,
+      onConfirm = {
+        viewModel.deleteSelected()
+        showDeleteConfirm = false
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            viewModel.deleteSelected()
-            showDeleteConfirm = false
-          }
-        ) {
-          Text("删除", color = MaterialTheme.colorScheme.error)
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
-      },
+      onDismiss = { showDeleteConfirm = false },
     )
   }
 
@@ -447,7 +545,6 @@ private fun RecordFilterFields(
   onLocationQuery: (String) -> Unit,
   onToggleCategory: (String) -> Unit,
   onToggleReason: (String) -> Unit,
-  onReset: () -> Unit,
 ) {
   GroupLabel("日期")
   FlowRow(
@@ -512,9 +609,6 @@ private fun RecordFilterFields(
     }
   }
 
-  if (state.filterActive) {
-    TextButton(onClick = onReset) { Text("清除筛选") }
-  }
 }
 
 @Composable
@@ -586,67 +680,6 @@ private fun Long.toUtcDate(): LocalDate =
 
 // ------------------------------------------------------------------ 列表与合计
 
-@Composable
-private fun RecordRow(
-  record: WorkRecord,
-  batchMode: Boolean,
-  selected: Boolean,
-  onClick: () -> Unit,
-) {
-  Row(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clickable(onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.Top,
-  ) {
-    if (batchMode) {
-      Checkbox(checked = selected, onCheckedChange = { onClick() })
-      Spacer(Modifier.width(4.dp))
-    }
-    Text(
-      dateLabel(record.date),
-      modifier = Modifier.width(88.dp),
-      style = MaterialTheme.typography.bodySmall,
-    )
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        record.company.ifBlank { "—" },
-        style = MaterialTheme.typography.bodyMedium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Spacer(Modifier.height(2.dp))
-      Text(
-        listOf(record.location, record.category, record.reason)
-          .filter { it.isNotBlank() }
-          .joinToString(" · "),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      if (record.note.isNotBlank()) {
-        Text(
-          record.note,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-    Spacer(Modifier.width(8.dp))
-    Text(
-      moneyLabel(record.feeCents.toLong()),
-      modifier = Modifier.width(88.dp),
-      style = MaterialTheme.typography.bodyMedium,
-      textAlign = TextAlign.End,
-    )
-  }
-  HorizontalDivider()
-}
-
 // ------------------------------------------------------------------ 编辑弹窗
 
 /** 下拉候选；[badge] 非空时在名称右侧显示（地点用「该企业」）。 */
@@ -667,20 +700,15 @@ private fun RecordEditDialog(
   var showDatePicker by remember { mutableStateOf(false) }
   var showCustomReason by remember { mutableStateOf(false) }
 
-  Dialog(onDismissRequest = onDismiss) {
-    Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp) {
-      Column(
-        modifier =
-          Modifier.fillMaxWidth()
-            .padding(20.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          if (draft.id == null) "新增工作记录" else "编辑工作记录",
-          style = MaterialTheme.typography.titleMedium,
-        )
-
+  AppEditDialog(
+    onDismiss = onDismiss,
+    header = {
+      Text(
+        if (draft.id == null) "新增工作记录" else "编辑工作记录",
+        style = MaterialTheme.typography.titleMedium,
+      )
+    },
+  ) {
         DropdownField(
           label = "日期",
           value = dateLabel(draft.date),
@@ -751,11 +779,9 @@ private fun RecordEditDialog(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           TextButton(onClick = onDismiss) { Text("取消") }
-          Spacer(Modifier.width(8.dp))
+          Spacer(Modifier.width(Dimens.xs))
           Button(onClick = onSave) { Text("保存") }
         }
-      }
-    }
   }
 
   if (showDatePicker) {
@@ -895,7 +921,7 @@ private fun AutocompleteField(
                 overflow = TextOverflow.Ellipsis,
               )
               option.badge?.let { badge ->
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(Dimens.xs))
                 Text(
                   badge,
                   style = MaterialTheme.typography.labelSmall,

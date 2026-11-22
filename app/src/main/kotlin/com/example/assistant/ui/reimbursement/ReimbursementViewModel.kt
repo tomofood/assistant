@@ -85,18 +85,29 @@ class ReimbursementViewModel(
       val records = runCatching { repository.getAll() }.getOrElse { emptyList() }
       val saved = runCatching { filterStore.load() }.getOrDefault(ReimbursementFilter())
       val customs = runCatching { categoryStore.load() }.getOrDefault(emptySet())
-      _state.update {
-        it.copy(
-          loading = false,
-          records = records,
-          filter = saved,
-          filterExpanded = saved.isActive,
-          categoryOptions = categoryOptions(records, customs),
-          customCategories = customs,
-          selectedKeys = it.selectedKeys.intersect(records.map { record -> record.key }.toSet()),
+      // loading、records 与 visible/totals 必须在同一次 update 里落下去：
+      // 否则 UI 会先读到 loading=false + 旧 visible，闪一下空列表。
+      _state.update { current ->
+        val next =
+          current.copy(
+            loading = false,
+            records = records,
+            filter = saved,
+            filterExpanded = saved.isActive,
+            categoryOptions = categoryOptions(records, customs),
+            customCategories = customs,
+            selectedKeys =
+              current.selectedKeys.intersect(records.map { record -> record.key }.toSet()),
+          )
+        val now = today()
+        val visible = saved.apply(records, now)
+        next.copy(
+          visible = visible,
+          filterActive = saved.isActive,
+          summary = saved.summary(now),
+          totals = ReimbursementTotals.of(visible),
         )
       }
-      recompute()
     }
   }
 

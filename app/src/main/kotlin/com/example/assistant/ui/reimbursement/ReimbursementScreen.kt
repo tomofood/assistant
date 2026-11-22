@@ -60,6 +60,17 @@ import com.example.assistant.reimbursement.ReimbursementDateMode
 import com.example.assistant.reimbursement.ReimbursementFilter
 import com.example.assistant.reimbursement.ReimbursementRecord
 import com.example.assistant.reimbursement.ReimbursementTotals
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.AccountBox
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Icon
+import com.example.assistant.ui.components.AppConfirmDialog
+import com.example.assistant.ui.components.AppEditDialog
+import com.example.assistant.ui.components.AppScaffold
+import com.example.assistant.ui.components.ButtonIcon
+import com.example.assistant.ui.components.RecordRow
+import com.example.assistant.ui.theme.Dimens
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -80,23 +91,30 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
   var showRestoreConfirm by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf<ReimbursementRecord?>(null) }
 
-  Column(modifier = Modifier.fillMaxSize()) {
-    CenterAlignedTopAppBar(
-      title = { Text("报销统计") },
-      actions = {
-        TextButton(
-          onClick = {
-            showBackupDialog = true
-            viewModel.refreshBackupStatus()
-          }
-        ) { Text("云备份") }
-      },
-    )
-
+  AppScaffold(
+    title = "报销统计",
+    actions = {
+      TextButton(
+        onClick = {
+          showBackupDialog = true
+          viewModel.refreshBackupStatus()
+        }
+      ) {
+        ButtonIcon(Icons.Outlined.Refresh)
+        Text("云备份")
+      }
+    },
+  ) { padding ->
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.md, vertical = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Outlined.List,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp).padding(end = Dimens.xs),
+      )
       Text("批量选择", style = MaterialTheme.typography.titleSmall)
       Spacer(Modifier.weight(1f))
       Switch(checked = state.batchMode, onCheckedChange = viewModel::setBatchMode)
@@ -120,6 +138,7 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
       summary = state.summary,
       expanded = state.filterExpanded,
       onToggle = viewModel::toggleFilterExpanded,
+      onReset = viewModel::resetFilters,
     ) {
       ReimbursementFilterFields(
         state = state,
@@ -132,7 +151,6 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
             else state.filter.categories + category
           viewModel.setCategories(next)
         },
-        onReset = viewModel::resetFilters,
       )
     }
     HorizontalDivider()
@@ -144,13 +162,25 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
         }
 
       state.visible.isEmpty() ->
-        Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-          Text(
-            if (state.records.isEmpty()) "还没有报销记录，先在发票管理里分享发票。"
-            else "没有符合筛选条件的记录。",
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+          Column(
+            modifier = Modifier.padding(Dimens.lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Dimens.xs),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.AccountBox,
+              contentDescription = null,
+              modifier = Modifier.size(64.dp),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+              if (state.records.isEmpty()) "还没有报销记录，先在发票管理里分享发票。"
+              else "没有符合筛选条件的记录。",
+              textAlign = TextAlign.Center,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
 
       else -> {
@@ -177,6 +207,7 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
         else null,
       trailingColor = MaterialTheme.colorScheme.error,
     )
+    }
   }
 
   if (showRangePicker) {
@@ -201,48 +232,30 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
   }
 
   if (showRestoreConfirm) {
-    AlertDialog(
-      onDismissRequest = { showRestoreConfirm = false },
-      title = { Text("从云端恢复") },
-      text = {
-        Text("会替换本地全部 ${state.records.size} 条报销记录，且不提供回退。确定继续？")
+    AppConfirmDialog(
+      title = "从云端恢复",
+      text = "会替换本地全部 ${state.records.size} 条报销记录，且不提供回退。确定继续？",
+      confirmText = "恢复",
+      destructive = true,
+      onConfirm = {
+        showRestoreConfirm = false
+        viewModel.restoreNow()
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            showRestoreConfirm = false
-            viewModel.restoreNow()
-          }
-        ) {
-          Text("恢复", color = MaterialTheme.colorScheme.error)
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showRestoreConfirm = false }) { Text("取消") }
-      },
+      onDismiss = { showRestoreConfirm = false },
     )
   }
 
   if (showDeleteConfirm) {
-    AlertDialog(
-      onDismissRequest = { showDeleteConfirm = false },
-      title = { Text("删除所选") },
-      text = {
-        Text("确定删除当前筛选结果中选中的 ${state.selectedVisible.size} 条？删除后不可恢复。")
+    AppConfirmDialog(
+      title = "删除所选",
+      text = "确定删除当前筛选结果中选中的 ${state.selectedVisible.size} 条？删除后不可恢复。",
+      confirmText = "删除",
+      destructive = true,
+      onConfirm = {
+        viewModel.deleteSelected()
+        showDeleteConfirm = false
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            viewModel.deleteSelected()
-            showDeleteConfirm = false
-          }
-        ) {
-          Text("删除", color = MaterialTheme.colorScheme.error)
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
-      },
+      onDismiss = { showDeleteConfirm = false },
     )
   }
 
@@ -271,7 +284,6 @@ private fun ReimbursementFilterFields(
   onPickRange: () -> Unit,
   onProjectQuery: (String) -> Unit,
   onToggleCategory: (String) -> Unit,
-  onReset: () -> Unit,
 ) {
   GroupLabel("日期")
   FlowRow(
@@ -321,9 +333,6 @@ private fun ReimbursementFilterFields(
     }
   }
 
-  if (state.filterActive) {
-    TextButton(onClick = onReset) { Text("清除筛选") }
-  }
 }
 
 @Composable
@@ -415,17 +424,10 @@ private fun ReimbursementEditDialog(
   var menuExpanded by remember { mutableStateOf(false) }
   var showCustom by remember { mutableStateOf(false) }
 
-  Dialog(onDismissRequest = onDismiss) {
-    Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp) {
-      Column(
-        modifier =
-          Modifier.fillMaxWidth()
-            .padding(20.dp)
-            .verticalScroll(rememberScrollState()),
-      ) {
-        Text("编辑报销信息", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(12.dp))
-
+  AppEditDialog(
+    onDismiss = onDismiss,
+    header = { Text("编辑报销信息", style = MaterialTheme.typography.titleMedium) },
+  ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           ReadOnlyField("发票文件名", record.fileName)
           ReadOnlyField("日期", dateLabel(record.date))
@@ -433,7 +435,7 @@ private fun ReimbursementEditDialog(
           ReadOnlyField("金额", amountLabel(record.amountCents))
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(Dimens.md))
 
         Box {
           OutlinedButton(
@@ -474,7 +476,7 @@ private fun ReimbursementEditDialog(
         }
 
         // 种类与备注之间固定 16dp。
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(Dimens.md))
 
         OutlinedTextField(
           value = note,
@@ -484,7 +486,7 @@ private fun ReimbursementEditDialog(
           modifier = Modifier.fillMaxWidth().height(56.dp),
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(Dimens.sm))
 
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -492,11 +494,9 @@ private fun ReimbursementEditDialog(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           TextButton(onClick = onDismiss) { Text("取消") }
-          Spacer(Modifier.width(8.dp))
+          Spacer(Modifier.width(Dimens.xs))
           Button(onClick = { onSave(category, note) }) { Text("保存") }
         }
-      }
-    }
   }
 
   if (showCustom) {
@@ -556,50 +556,28 @@ private fun ReimbursementRow(
   selected: Boolean,
   onClick: () -> Unit,
 ) {
-  Row(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clickable(onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.Top,
+  RecordRow(
+    date = dateLabel(record.date),
+    amountText = amountLabel(record.amountCents),
+    selected = selected,
+    batchMode = batchMode,
+    onToggle = onClick,
+    rowClick = onClick,
   ) {
-    if (batchMode) {
-      Checkbox(
-        checked = selected,
-        onCheckedChange = null,
-        modifier = Modifier.padding(end = 4.dp),
-      )
-    }
     Text(
-      dateLabel(record.date),
-      modifier = Modifier.width(88.dp),
-      style = MaterialTheme.typography.bodySmall,
-    )
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        record.project ?: "未识别",
-        style = MaterialTheme.typography.bodyMedium,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Spacer(Modifier.height(2.dp))
-      Text(
-        "${record.category} · ${record.note.ifBlank { "—" }}",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    Spacer(Modifier.width(8.dp))
-    Text(
-      amountLabel(record.amountCents),
-      modifier = Modifier.width(88.dp),
+      record.project ?: "未识别",
       style = MaterialTheme.typography.bodyMedium,
-      textAlign = TextAlign.End,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      "${record.category} · ${record.note.ifBlank { "—" }}",
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
     )
   }
-  HorizontalDivider()
 }
 
 // ------------------------------------------------------------------ 云备份
@@ -632,7 +610,7 @@ private fun BackupDialog(
         if (state.backupBusy) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Dimens.xs))
             Text("处理中…")
           }
         }

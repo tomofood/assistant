@@ -27,6 +27,19 @@ fun localString(key: String): String =
 
 val wechatAppId: String = localString("wechat.appId")
 
+// 正式签名：key.properties 不入库；文件缺失或字段不全时回退 debug 签名（README §5.3）。
+val keyPropertiesFile = rootProject.layout.projectDirectory.file("key.properties")
+val keyPropertiesText = providers.fileContents(keyPropertiesFile).asText.orNull
+val keyProperties =
+  Properties().apply { keyPropertiesText?.let { load(StringReader(it)) } }
+val releaseStorePath = keyProperties.getProperty("storeFile").orEmpty().trim()
+val hasReleaseSigning =
+  !keyPropertiesText.isNullOrBlank() &&
+    releaseStorePath.isNotBlank() &&
+    keyProperties.getProperty("storePassword").orEmpty().isNotBlank() &&
+    keyProperties.getProperty("keyAlias").orEmpty().isNotBlank() &&
+    keyProperties.getProperty("keyPassword").orEmpty().isNotBlank()
+
 android {
   namespace = "com.example.assistant"
   compileSdk = 36
@@ -40,9 +53,22 @@ android {
     buildConfigField("String", "WECHAT_APP_ID", "\"$wechatAppId\"")
   }
 
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = rootProject.file(releaseStorePath)
+        storePassword = keyProperties.getProperty("storePassword")
+        keyAlias = keyProperties.getProperty("keyAlias")
+        keyPassword = keyProperties.getProperty("keyPassword")
+      }
+    }
+  }
+
   buildTypes {
     release {
-      isMinifyEnabled = false
+      signingConfig = signingConfigs.getByName(if (hasReleaseSigning) "release" else "debug")
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
@@ -51,6 +77,10 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+  if (!hasReleaseSigning) {
+    logger.warn("WARNING: key.properties 缺失或字段不完整，release 回退 debug 签名（README §5.3）")
+  }
+
   buildFeatures {
     compose = true
     aidl = false
@@ -93,6 +123,7 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
+  implementation(libs.androidx.compose.material.icons.core)
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests

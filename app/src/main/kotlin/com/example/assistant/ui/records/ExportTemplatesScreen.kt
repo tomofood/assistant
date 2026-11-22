@@ -52,6 +52,10 @@ import com.example.assistant.records.MoneyFormat
 import com.example.assistant.records.RecordFields
 import com.example.assistant.records.TemplateColumn
 import com.example.assistant.records.TemplateColumnSource
+import com.example.assistant.ui.components.AppConfirmDialog
+import com.example.assistant.ui.components.AppEditDialog
+import com.example.assistant.ui.components.AppScaffold
+import com.example.assistant.ui.theme.Dimens
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -87,37 +91,30 @@ fun ExportTemplatesScreen(viewModel: ExportTemplatesViewModel, onBack: () -> Uni
     }
 
   val draft = state.draft
-  Column(modifier = Modifier.fillMaxSize()) {
-    CenterAlignedTopAppBar(
-      title = {
-        Text(
-          when {
-            draft == null -> "导出模板"
-            draft.originalIndex == null -> "新建模板"
-            else -> "编辑模板"
-          }
-        )
-      },
-      navigationIcon = {
-        TextButton(
-          onClick = {
-            if (draft != null) viewModel.cancel() else onBack()
-          }
-        ) { Text(if (draft == null) "返回" else "取消") }
-      },
-      actions = {
-        if (draft == null) {
-          TextButton(onClick = { importLauncher.launch(OPEN_XLSX_MIME) }) {
-            Text("从 Excel 导入")
-          }
-          TextButton(onClick = viewModel::startNew) { Text("新建") }
-        } else {
-          TextButton(onClick = { viewModel.save(closeAfter = false) }) { Text("保存") }
-          TextButton(onClick = { viewModel.save(closeAfter = true) { onBack() } }) { Text("完成") }
-        }
-      },
-    )
+  val title =
+    when {
+      draft == null -> "导出模板"
+      draft.originalIndex == null -> "新建模板"
+      else -> "编辑模板"
+    }
 
+  AppScaffold(
+    title = title,
+    onBack = { if (draft != null) viewModel.cancel() else onBack() },
+    backLabel = if (draft == null) "返回" else "取消",
+    actions = {
+      if (draft == null) {
+        TextButton(onClick = { importLauncher.launch(OPEN_XLSX_MIME) }) {
+          Text("从 Excel 导入")
+        }
+        TextButton(onClick = viewModel::startNew) { Text("新建") }
+      } else {
+        TextButton(onClick = { viewModel.save(closeAfter = false) }) { Text("保存") }
+        TextButton(onClick = { viewModel.save(closeAfter = true) { onBack() } }) { Text("完成") }
+      }
+    },
+  ) { padding ->
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
     when {
       state.loading ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("加载中…") }
@@ -156,23 +153,21 @@ fun ExportTemplatesScreen(viewModel: ExportTemplatesViewModel, onBack: () -> Uni
         style = MaterialTheme.typography.bodySmall,
       )
     }
+    }
   }
 
   deleteIndex?.let { index ->
     val template = state.templates.getOrNull(index)
-    AlertDialog(
-      onDismissRequest = { deleteIndex = null },
-      title = { Text("删除模板") },
-      text = { Text("确定删除「${template?.name.orEmpty()}」？此操作不可恢复。") },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            viewModel.delete(index)
-            deleteIndex = null
-          }
-        ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+    AppConfirmDialog(
+      title = "删除模板",
+      text = "确定删除「${template?.name.orEmpty()}」？此操作不可恢复。",
+      confirmText = "删除",
+      destructive = true,
+      onConfirm = {
+        viewModel.delete(index)
+        deleteIndex = null
       },
-      dismissButton = { TextButton(onClick = { deleteIndex = null }) { Text("取消") } },
+      onDismiss = { deleteIndex = null },
     )
   }
 
@@ -209,7 +204,7 @@ private fun TemplateList(
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(template.name, style = MaterialTheme.typography.titleMedium)
                 if (index == 0) {
-                  Spacer(Modifier.width(8.dp))
+                  Spacer(Modifier.width(Dimens.xs))
                   Text("默认", style = MaterialTheme.typography.labelSmall)
                 }
               }
@@ -231,7 +226,7 @@ private fun TemplateList(
     HorizontalDivider()
     Button(
       onClick = onNew,
-      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      modifier = Modifier.fillMaxWidth().padding(Dimens.md),
     ) { Text("新建模板") }
   }
 }
@@ -277,7 +272,7 @@ private fun TemplateEditor(
     HorizontalDivider()
     Button(
       onClick = onAddColumn,
-      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      modifier = Modifier.fillMaxWidth().padding(Dimens.md),
     ) { Text("新增列") }
   }
 }
@@ -359,13 +354,17 @@ private fun TemplateColumnDialog(
         if (source == TemplateColumnSource.FIELD && fieldId == RecordFields.FEE_CENTS) moneyFormat else null,
     )
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(if (isNew) "新增列" else "编辑列") },
-    text = {
+  AppEditDialog(
+    onDismiss = onDismiss,
+    header = {
+      Text(
+        if (isNew) "新增列" else "编辑列",
+        style = MaterialTheme.typography.titleMedium,
+      )
+    },
+  ) {
       Column(
-        modifier = Modifier.height(420.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(Dimens.xs),
       ) {
         OutlinedTextField(
           value = title,
@@ -417,18 +416,22 @@ private fun TemplateColumnDialog(
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
       }
-    },
-    confirmButton = {
-      TextButton(
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      TextButton(onClick = onDismiss) { Text("取消") }
+      Spacer(Modifier.width(Dimens.xs))
+      Button(
         onClick = {
           val column = currentColumn()
           val validation = ExportTemplateValidation.validateColumn(column)
           if (validation == null) onConfirm(column) else error = validation
         }
       ) { Text("确定") }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-  )
+    }
+  }
 }
 
 @Composable

@@ -469,6 +469,8 @@ class InvoiceScanner internal constructor(
   suspend fun downloadAttachments(
     previews: List<InvoicePreview>,
     cancellation: ReadCancellation = ReadCancellation(),
+    /** 仅用于进度展示；每处理完一个 UID 回调一次，不参与任何筛选/落盘决策。 */
+    onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
   ): List<DownloadedAttachment> =
     withContext(Dispatchers.IO) {
       if (previews.isEmpty()) return@withContext emptyList()
@@ -498,11 +500,13 @@ class InvoiceScanner internal constructor(
             "batches=${batches.size} batchSize=$DOWNLOAD_BATCH_SIZE",
         )
         val startedAt = System.currentTimeMillis()
+        val total = previews.size
+        onProgress(0, total)
 
         val result = mutableListOf<DownloadedAttachment>()
         batches.forEach { batch ->
           cancellation.throwIfCancelled()
-          downloadBatch(session, batch, result, cancellation)
+          downloadBatch(session, batch, result, cancellation, total, onProgress)
         }
 
         Log.i(
@@ -528,6 +532,8 @@ class InvoiceScanner internal constructor(
     batch: List<Map.Entry<Long, List<InvoicePreview>>>,
     result: MutableList<DownloadedAttachment>,
     cancellation: ReadCancellation,
+    total: Int,
+    onProgress: (done: Int, total: Int) -> Unit,
   ) {
     var completed = 0
     try {
@@ -560,6 +566,7 @@ class InvoiceScanner internal constructor(
         val message = messageByUid[uid] ?: throw BatchIncompleteException(listOf(uid))
         result += downloadMessageAttachments(uid, previews, message, cancellation)
         completed++
+        onProgress(result.size, total)
       }
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -567,7 +574,7 @@ class InvoiceScanner internal constructor(
       if (cancellation.isCancelled) throw ReadCancelledException()
       Log.w(TAG, "本批 folder 已关闭（完成 $completed/${batch.size}），剩余逐个重连重试")
       session.close()
-      retryRemaining(session, batch, completed, result, cancellation)
+      retryRemaining(session, batch, completed, result, cancellation, total, onProgress)
     } catch (failure: BatchIncompleteException) {
       if (cancellation.isCancelled) throw ReadCancelledException()
       Log.w(
@@ -576,12 +583,12 @@ class InvoiceScanner internal constructor(
           "剩余逐个重连重试",
       )
       session.close()
-      retryRemaining(session, batch, completed, result, cancellation)
+      retryRemaining(session, batch, completed, result, cancellation, total, onProgress)
     } catch (failure: AttachmentStructureEmptyException) {
       if (cancellation.isCancelled) throw ReadCancelledException()
       Log.w(TAG, "本批附件结构为空（完成 $completed/${batch.size}），剩余逐个重连重试")
       session.close()
-      retryRemaining(session, batch, completed, result, cancellation)
+      retryRemaining(session, batch, completed, result, cancellation, total, onProgress)
     } catch (error: Exception) {
       if (cancellation.isCancelled) throw ReadCancelledException()
       Log.w(
@@ -589,7 +596,7 @@ class InvoiceScanner internal constructor(
         "本批下载失败（完成 $completed/${batch.size}）：${error.javaClass.simpleName}: ${error.message}",
       )
       session.close()
-      retryRemaining(session, batch, completed, result, cancellation)
+      retryRemaining(session, batch, completed, result, cancellation, total, onProgress)
     }
   }
 
@@ -605,10 +612,13 @@ class InvoiceScanner internal constructor(
     completed: Int,
     result: MutableList<DownloadedAttachment>,
     cancellation: ReadCancellation,
+    total: Int,
+    onProgress: (done: Int, total: Int) -> Unit,
   ) {
     for (index in completed until batch.size) {
       cancellation.throwIfCancelled()
       result += downloadOneWithRetry(session, batch[index], cancellation)
+      onProgress(result.size, total)
     }
   }
 

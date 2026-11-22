@@ -4,6 +4,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.filled.AccountBox
+import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.outlined.AccountBox
+import androidx.compose.material.icons.outlined.Create
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -15,12 +23,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.example.assistant.ExportTemplates
-import com.example.assistant.InvoiceReview
 import com.example.assistant.Settings
+import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
 import com.example.assistant.ui.records.RecordsScreen
 import com.example.assistant.ui.records.RecordsViewModel
@@ -28,17 +37,21 @@ import com.example.assistant.ui.reimbursement.ReimbursementScreen
 import com.example.assistant.ui.reimbursement.ReimbursementViewModel
 
 /** 底部导航的三个入口；默认仍落发票管理。 */
-private enum class HomeTab(val label: String, val glyph: String) {
-  INVOICE("发票管理", "票"),
-  REIMBURSEMENT("报销统计", "销"),
-  RECORDS("工作记录", "记"),
+private enum class HomeTab(
+  val label: String,
+  val filledIcon: ImageVector,
+  val outlinedIcon: ImageVector,
+) {
+  INVOICE("发票管理", Icons.AutoMirrored.Filled.List, Icons.AutoMirrored.Outlined.List),
+  REIMBURSEMENT("报销统计", Icons.Filled.AccountBox, Icons.Outlined.AccountBox),
+  RECORDS("工作记录", Icons.Filled.Create, Icons.Outlined.Create),
 }
 
 /**
  * 主页骨架：底部导航（发票管理 / 报销统计 / 工作记录）+ 每个 tab 的页面。
  *
- * 报销与工作记录的 ViewModel 都提到外层，切 tab 不会丢筛选状态、也不会重读数据库；
- * 发票打包仍以整页压在返回栈上。
+ * 三个 tab 的 ViewModel 都提到外层，切 tab 不会丢筛选状态、也不会重读数据库；
+ * 发票的扫描/补全/打包/分享全部在首页卡片内完成，不再跳独立页面。
  */
 @Composable
 fun HomeScaffold(
@@ -52,7 +65,8 @@ fun HomeScaffold(
   val recordsViewModel: RecordsViewModel =
     viewModel(key = "records") { RecordsViewModel.from(context) }
 
-  Scaffold(
+  AppScaffold(
+    title = null,
     bottomBar = {
       NavigationBar {
         HomeTab.entries.forEach { item ->
@@ -60,7 +74,10 @@ fun HomeScaffold(
             selected = tab == item,
             onClick = { tab = item },
             icon = {
-              Text(item.glyph, style = MaterialTheme.typography.titleMedium)
+              Icon(
+                imageVector = if (tab == item) item.filledIcon else item.outlinedIcon,
+                contentDescription = item.label,
+              )
             },
             label = { Text(item.label) },
           )
@@ -75,10 +92,6 @@ fun HomeScaffold(
         HomeTab.INVOICE ->
           MainScreen(
             viewModel = invoiceViewModel,
-            onScan = {
-              invoiceViewModel.start()
-              onNavigate(InvoiceReview)
-            },
             onOpenSettings = { onNavigate(Settings) },
           )
         HomeTab.REIMBURSEMENT -> ReimbursementScreen(reimbursementViewModel)

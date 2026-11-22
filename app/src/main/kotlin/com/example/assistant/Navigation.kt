@@ -6,7 +6,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
-import com.example.assistant.ui.invoice.InvoiceReviewScreen
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
 import com.example.assistant.ui.main.HomeScaffold
 import com.example.assistant.ui.records.ExportTemplatesScreen
@@ -37,12 +36,6 @@ fun MainNavigation() {
           SettingsScreen(
             onBack = { backStack.removeLastOrNull() },
             viewModel = viewModel { SettingsViewModel.from(context) },
-          )
-        }
-        entry<InvoiceReview> {
-          InvoiceReviewScreen(
-            onBack = { backStack.removeLastOrNull() },
-            viewModel = invoiceViewModel,
           )
         }
         entry<ExportTemplates> {

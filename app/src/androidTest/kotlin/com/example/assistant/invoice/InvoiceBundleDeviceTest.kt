@@ -18,9 +18,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 打包向导的真机复验：扫描 → 逐张补全 → 打包前列表 → ZIP。
+ * 打包流程的真机复验：扫描 → 勾选 → 逐张补全 → ZIP。
  *
- * UI（`InvoiceReviewScreen`）与这里驱动的是**同一套** `InvoiceEditSession` / `InvoiceBundler`；
+ * UI（首页补全弹窗）与这里驱动的是**同一套** `InvoiceEditSession` / `InvoiceBundler`；
  * 本测试不做 Compose 自动化点击，而是把「用户会怎么填、保存还是放弃」写成脚本来跑，
  * 从而能断言「放弃的票没进 ZIP」「编辑值进了 ZIP」这类结果。
  *

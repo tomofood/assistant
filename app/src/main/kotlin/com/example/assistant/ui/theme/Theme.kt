@@ -26,19 +26,31 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme = darkColorScheme(
-    primary = primaryDark,
-    primaryContainer = primaryContainerDark,
-    secondary = secondaryDark,
-    tertiary = tertiaryDark
-)
+private val DarkColorScheme =
+    darkColorScheme(
+        primary = primaryDark,
+        primaryContainer = primaryContainerDark,
+        secondary = secondaryDark,
+        tertiary = tertiaryDark,
+        background = backgroundDark,
+        onBackground = onSurfaceDark,
+        surface = surfaceDark,
+        onSurface = onSurfaceDark,
+        outline = outlineDark,
+    )
 
-private val LightColorScheme = lightColorScheme(
-    primary = primaryLight,
-    primaryContainer = primaryContainerLight,
-    secondary = secondaryLight,
-    tertiary = tertiaryLight
-)
+private val LightColorScheme =
+    lightColorScheme(
+        primary = primaryLight,
+        primaryContainer = primaryContainerLight,
+        secondary = secondaryLight,
+        tertiary = tertiaryLight,
+        background = backgroundLight,
+        onBackground = onSurfaceLight,
+        surface = surfaceLight,
+        onSurface = onSurfaceLight,
+        outline = outlineLight,
+    )
 
 @Composable
 fun Theme(
@@ -59,7 +71,8 @@ fun Theme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
-        content = content
+        shapes = AppShapes,
+        content = content,
     )
 }
 

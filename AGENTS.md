@@ -78,7 +78,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 47 套件 / 289 例，8 例 @Ignore，实际执行 281 例）
+# JVM 单测（全量，当前 49 套件 / 303 例，8 例 @Ignore，实际执行 295 例）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -124,6 +124,10 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | `ReimbursementExportDeviceTest` | `assistant.export` | 34 条全选导出 / 文件行数表头 / openpyxl 复核 |
 | `ReimbursementBackupDeviceTest` | `assistant.backup` | 34 条三对象/manifest/恢复一致（内存 OSS） |
 | `SettingsDeviceTest` | `assistant.settings` | 设置页保存 IMAP（真实登录）+ OSS 探针状态 |
+| `InvoiceScanSettingsDeviceTest` | `assistant.scan.settings` | 设置页默认范围/N 驱动扫描；显式参数覆盖；近 7 天、起止日期、最近 50 封 |
+| `InvoicePackShareDeviceTest` | `assistant.pack.share` | 扫描 35 张 → 勾选 2 张 → 补全 null → 自动打包并拉起分享 → 提示 |
+| `InvoicePackCancelDeviceTest` | `assistant.pack.cancel` | 补全中取消打包 → 回 Idle、列表保留、无 .part |
+| `InvoiceScanCancelDeviceTest` | `assistant.scan.cancel` | 扫描中取消 → 立即 Idle、无残留发票 |
 | `OssHeaderDeviceTest` | `assistant.oss.headers` | 裸 socket 抓 PUT/GET/DELETE 头，校验签名 = 线上收到的头（不访问公网） |
 | `ReimbursementBackupRealDeviceTest` | `assistant.backup.real` | 真实 OSS 三对象 + 34 条恢复（需先配置） |
 | `WorkRecordsDeviceTest` | `assistant.records` | 录入 5 条 → 列表/合计/筛选/导出 + 关库重开 |
@@ -199,7 +203,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 合并去重：日期 + 企业 + 地点 + 类别 + 事由 + 费用 + 备注七字段完全相同视为重复并跳过，任一项不同保留；文件无 id 列，不要为了“按 id 去重”去改导出格式。
 - `.xls` 与加密工作簿按 OLE 头（`D0 CF 11 E0`）拒绝，不能当普通 zip 解析。
 
-## 当前进度（UI 第一轮：发票 tab + 共享组件）
+## 历史进度（UI 第一轮：发票 tab + 共享组件；最新布局见第二十六轮）
 
 - 发票 tab 重做：`MainScreen` 改为「扫描状态卡 + 发票简表 + 扫描新发票」，删掉 `Hello Android !`、`Greeting`、`TODO`、`MainScreenViewModel`、`DataRepository`。
   - 状态：未扫描 / 扫描中（阶段）/ 已扫描 N 张（补全中、待打包）/ 最近打包完成（文件名·张数·大小）/ 扫描未完成。
@@ -209,6 +213,77 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 验证：JVM **47 套件 / 289 例**（8 @Ignore，281 执行，0 失败；删掉了 2 个模板占位用例）；真机 `MainScreenTest` 2 例、`RecordsScreenUiTest` 1 例通过；报销页实拍 34 行/合计 ¥2554.80 与重构前一致。
 - 已知问题（未改）：`ReimbursementListDeviceTest` 的 `state.first { !it.loading }` 会读到 `loading=false` 但 `visible` 尚未计算的中间态（`ReimbursementViewModel.reload` 先置 loading=false，再 `recompute()`），测试偶发/稳定报 0 行；与本次 UI 重构无关，待后续把 loading=false 与 visible 合并到同一次 update。
 - 本轮不做：AppBar 统一、设计 token、列表行/弹窗/按钮样式统一、图标替换。
+
+### 第三十轮：图标瘦身、core 图标映射与 R8（2026-11-22）
+
+- 全量排查实际引用：`CloudUpload/Checklist/AccountBalanceWallet/WorkOutline/FileDownload/Tune/Cancel/Search/Share/ReceiptLong/Add/Delete/MoreVert/ArrowBack`。
+- 删除 `material-icons-extended`，只保留 `material-icons-core`。core 不支持的图标改用近似图标：ReceiptLong→AutoMirrored.List、AccountBalanceWallet→AccountBox、Work/WorkOutline→Create、CloudUpload→Refresh、FileDownload→KeyboardArrowDown、Tune→Settings、Cancel→Clear、Checklist→AutoMirrored.List；Search/Share/Add/Delete/MoreVert/ArrowBack 本来就在 core。
+- release 开启 `isMinifyEnabled=true`、`isShrinkResources=true`，仍用 `proguard-android-optimize.txt`；`proguard-rules.pro` 加 `-dontwarn com.gemalto.jp2.**`（PDFBox 可选 JPX 解码器），否则 R8 报 Missing class 失败。
+- 体积：debug **26,126,411 字节**（图标前 26,247,804，基本回到原值）；release `app-release-unsigned.apk` **8,456,189 字节**，用 debug keystore 签名后 **8,483,812 字节**。
+- 测试：JVM **49 套件 / 303 例**（8 @Ignore，295 执行，0 失败）。release 构建成功，apksigner verify 通过；用 debug keystore 签名后覆盖安装（同签名，保留数据），真机启动正常：发票/报销/工作记录/设置四个页面均渲染，无 crash log，Room 与 Tink 读取未因 R8 崩溃。
+
+### 第二十九轮：筛选框收口、记录底栏与第四轮图标（2026-11-22）
+
+- 筛选卡：`清除筛选` 从展开内容移到首行，与`展开/收起`同一行；展开内容加 `heightIn(max=360.dp) + verticalScroll`，工作记录的事由选项可滚动查看。
+- 工作记录：`新增` 移到列表底部，与合计同一行；`导出` 改为一个按钮 + 下拉菜单（`导出当前筛选` / `导出模板…`），放在底栏；AppBar 只留`云备份` + `⋮`（`从 Excel 导入`）。空态文案「点右上角」改为「点下方」。
+- 引入 `androidx.compose.material:material-icons-extended`（BOM 定版本）。
+- 底栏导航：发票 `ReceiptLong`、报销 `AccountBalanceWallet`、记录 `Work`/`WorkOutline`，选中 Filled、未选中 Outlined。
+- 关键按钮图标（18dp，颜色继承 LocalContentColor）：调整 Tune、扫描邮箱 Search、取消扫描 Cancel、打包并分享 Share；云备份 CloudUpload、导出 FileDownload、新增 Add、批量选择 Checklist、删除 Delete（error tint）。
+- 空态：发票 ReceiptLong、报销 AccountBalanceWallet、记录 WorkOutline，均 64dp、`onSurfaceVariant` tint；`AppScaffold` 返回改为 AutoMirrored ArrowBack。
+- APK：debug 从 26,247,804 增至 32,811,299 字节（+6,563,495 字节，约 +6.26 MiB）；release 的 `isMinifyEnabled=false`，本轮未完成 release 构建，未取得体积。
+- 测试：JVM **49 套件 / 303 例**（8 @Ignore，295 执行，0 失败）；解锁后真机 Compose **9 例**全部通过（MainScreen 5、InvoiceEditDialog 1、SettingsScanSection 1、RecordsScreenUi 1、ExportTemplatesScreenUi 1）。
+
+### 第二十八轮：第三轮 UI 统一（AppBar / 列表行 / 弹窗 / token）（2026-11-22）
+
+- 发票列表：空态去掉圆形「票」，改为两行文案（第一行「还没有扫描到发票。」）；列表头去掉右上「N 张」；批量行去掉「已选 N」，全选/全不选与开关同一行。
+- 新增 `ui/components/AppScaffold`：CenterAlignedTopAppBar + surface 背景 + 可选 snackbar；标题 `maxLines=1`。发票 / 报销 / 记录 / 模板 / 设置 / 主框架 6 处全部换用，发票 tab 不再用 primaryContainer。
+- 工作记录 action 收口：云备份 / 导出 / 新增 留在 AppBar，「导出模板」「从 Excel 导入」进 ⋮ 溢出菜单；标题实测单行（bounds 高 90px，不再换行）。
+- 报销、工作记录、模板页从裸 Column + AppBar 改为 AppScaffold（Scaffold）容器；三 tab 顶部条与页面背景实测均为 `#F7F9FD`（247,249,253）。
+- 新增共享 `ui/components/RecordRow`：勾选 + 日期 88dp + 内容 + 金额 88dp，行内边距 12/8；发票、报销、工作记录三处列表统一，工作记录备注列保持可变高度。
+- 新增 `AppEditDialog`（大圆角/tonalElevation 6/16dp 内边距/12dp 字段间距）、`AppConfirmDialog`（destructive 统一）、`LoadingButton`；发票补全、报销编辑、记录编辑、模板列编辑与删除/恢复确认已换用；设置页保存按钮换 LoadingButton。
+- 新增 `ui/theme/Dimens.kt`（8/12/16/24、行内边距、88dp 列宽、勾选槽）与 `ui/theme/Shapes.kt`（小 8/中 12/大 16），Theme 接入 `AppShapes`；Color.kt 补齐 background/surface/onSurface/outline 并接入明暗配色。替换 dp 字面量约 50 处。
+- 修复 `ReimbursementViewModel.reload()`：records/loading 与 visible/totals 合并到同一次 `_state.update`，不再先 `loading=false` 再 `recompute()`，消除加载时闪空列表。
+- 测试：JVM **49 套件 / 303 例**（8 @Ignore，295 执行，0 失败）；真机 Compose **9 例**通过（MainScreen 5、InvoiceEditDialog 1、SettingsScanSection 1、RecordsScreenUi 1、ExportTemplatesScreenUi 1）。
+- 真机截图/像素：三个 tab 的 AppBar 与页面背景均为 surface `#F7F9FD`；设置页、模板页同色；工作记录标题单行；records UI 测试改为先开 ⋮ 再断言「从 Excel 导入」。
+- 真机 `ReimbursementListDeviceTest` 重试通过（254 秒）：34 条、合计 255480、`list all rows=34`；首次失败是 QQ folder 60 秒关闭导致 UID 读取失败（扫描 0 张），与本次 UI 改动无关。
+
+### 第二十七轮：列表滚动、取消打包与文案收口（2026-11-22）
+
+- 发票首页改为整页单层 `LazyColumn`（方案 A）：筛选卡、收取卡、列表头/批量栏、每行发票、合计与打包按钮都是列表 item；列表卡用同色 `Surface` + 顶部/底部圆角保持三卡外观。
+- 修复依据：旧布局真机实测列表卡 268dp，固定 chrome（标题/批量栏/表头/合计/按钮）占掉后 `LazyColumn` 视口只有 40px；整页滚动后滚动容器为 `[0,294][1080,2100]`，实机滑动可看到全部 7 行、合计与按钮。
+- 文案：筛选卡删除「附件类型 .pdf .zip」；空态改为「还没有扫描到发票。点击上面的 扫描邮箱 按钮开始扫描，或在设置里放宽筛选条件」；收取卡删除「扫描邮箱里的发票，附件会自动解压和解析。」。
+- 取消打包：新增 `cancelPack()`；补全弹窗加「取消打包」并把返回键接到同一动作，`Packing` 时收取卡/列表底部都有「取消打包」，首页 `BackHandler` 拦截返回。取消后状态回 Idle、提示「已取消打包」。
+- 列表保留：`start()` 不再在扫描前清空 `scanned`/`selectedIds`，只有扫描成功后才替换；扫描取消/失败、补全中取消都保留已扫描结果。补全中取消会把已保存的编辑合并回列表，已放弃的行也保留（整轮取消，不丢数据）。
+- 半成品：打包传入 `ReadCancellation`，`cancelPack()` 同时取消协程；`InvoiceBundler` 原有的 `.part` 删除逻辑不变，新增 `InvoicePackCancelDeviceTest` 断言取消后 archives 无 `.part`。
+- 测试：JVM **49 套件 / 303 例**（8 @Ignore，295 执行，0 失败）；Compose 真机 7 例（MainScreen 5 + EditDialog 1 + SettingsScanSection 1）通过，其中 40 行长列表 `performScrollToNode("项目 39")` 通过。
+- 真机：`InvoicePackCancelDeviceTest -e assistant.pack.cancel true` 扫描 35 张 → 选中 1 张缺字段 → 进入补全 → 取消 → `Idle / 已取消打包 / scanned=35`，2 秒后仍 35，archives 无 `.part`；`InvoicePackShareDeviceTest` 重跑仍为 2/35、¥63.90、SYSTEM accepted、提示「已打包 2 张」、列表 35；`InvoiceScanCancelDeviceTest` 9 秒通过。
+
+### 第二十六轮：发票首页三卡重构与打包分享闭环（2026-11-22）
+
+- 首页（`MainScreen`）改为三张 Card：当前筛选条件（日期 / 最新 N 封 / 附件类型 .pdf .zip，右上「调整」进设置）、收取发票（扫描入口 / 进度 / 取消）、发票列表（批量开关、勾选、统计、打包）。
+- 状态机精简为 `Idle / Scanning / Editing / Packing / Failed`：删除 `Preview`、`Done`、`BundlePreview`、`BundleDone`、`InvoiceReviewScreen.kt`、`NavKey InvoiceReview`、`openScanSetup()`、`reset()`、独立分享按钮。
+- 扫描结束不再强制弹补全框；列表先展示全部结果。点「打包并分享」时只对所选发票逐张补全（放弃的行从列表移除），补全完自动打包并直接调用 `ShareCoordinator`。
+- 分享受理后 Snackbar「已打包 N 张」；未勾选的行仍保留在列表，可继续分批打包。ZIP 仍按 90 秒保留策略删除。
+- 取消扫描：`scanCancellation.cancel()` + `scanJob.cancel()`，立即回 Idle；扫描阶段更新前检查取消标记，避免取消后闪回 Scanning。
+- 下载进度：`downloadAttachments(..., onProgress)` 仅新增可选回调（默认空实现），不参与筛选/落盘决策；UI 显示「正在下载第 x/y 个附件」。
+- 勾选口径统一到 `InvoiceSelection`：空集合=全部，列表统计与实际打包共用；金额仍由 `BundlePlan` 整分累加，任一 null 不写部分和。
+- 测试：JVM **49 套件 / 303 例**（8 @Ignore，295 执行，0 失败；新增 `InvoiceSelectionTest` 5）；Compose 真机 `MainScreenTest` 4 例 + `SettingsScanSectionTest` 1 例通过。
+- 真机 `InvoicePackShareDeviceTest -e assistant.pack.share true`（174 秒）：扫描 35 张 → 勾选 2 张（含 1 张 null）→ 统计「已选 2 / 共 35 张 · ¥63.90」→ 补全弹窗 → `share channel=SYSTEM accepted=true` → 提示「已打包 2 张」，列表仍 35 张。
+- 真机 `InvoiceScanCancelDeviceTest -e assistant.scan.cancel true`（9 秒）：取消后 `state=Idle`、`已取消扫描`、`scanned=0`，5 秒后未回弹。
+- 回归 `InvoiceScanSettingsDeviceTest`（326 秒）：近 7 天/200 → 7 张；起止 6-01~7-31/100 → 35 张；不限/50 → `start=24 limit=50 fetched=50` → 38 张。
+
+### 第二十五轮：发票扫描范围与数量上限（2026-11-22）
+
+- 设置页新增「发票扫描」区：默认范围 Chip（不限 / 近 5 天 / 近 7 天 / 起止日期）与「扫描最近 N 封」，说明行「扫描收件箱最近 N 封邮件」；改动立即落 DataStore。
+- 存储：`invoice_scan_settings`（Preferences）→ `invoice_scan_range`（`all` / `last5` / `last7` / `between:yyyy-MM-dd:yyyy-MM-dd`）与 `invoice_scan_limit`（Int）；未知/损坏范围回退「不限」，N 读写都收敛到 50–1000，默认 200。
+- 扫描页 Idle：范围 Chip + N 输入，初值取设置页；「开始扫描」把临时值传给 `start(limit, range)`，不写回 DataStore。`start(limit = null, range = null)` 在协程里读设置页，显式参数优先；`lastScan` 记录本次实际参数。
+- 首页「扫描新发票」改为 `openScanSetup()` 后进入扫描页：非扫描/打包中先回到 Idle，不再跳过配置直接开扫。
+- 测试：JVM **48 套件 / 298 例**（8 @Ignore，290 执行，0 失败）；新增 `InvoiceScanSettingsTest` 4、`SettingsViewModelTest` 扫描设置 5；真机 `InvoiceScanIdleTest` 2 例、`SettingsScanSectionTest` 1 例通过。
+- 真机 `InvoiceScanSettingsDeviceTest -e assistant.scan.settings true`（HUAWEI ELE-AL00，635 秒）：
+  - 设置页「近 7 天 + 200」→ 扫描页默认参数正确，`phase1 total=73 start=1 limit=200 range=Last7Days candidates=2` → **7 张**。近 7 天窗口只有 2 封候选，与 35 张基线（2026-06-01~07-31）不是同一区间；任务预期的「近 7 天扫 35 张」在当前邮箱不成立。
+  - 扫描页临时「2026-06-01 至 2026-07-31 + 100」→ `overrides=true`、`candidates=19` → **35 张**。
+  - 设置页「不限 + 50」→ 扫描页默认 50，`phase1 total=73 start=24 limit=50 fetched=50` → **38 张**，确认只取最近 50 封。
+- 验证后已删除设备上的 `invoice_scan_settings.preferences_pb`，恢复为首次安装的默认值（不限 / 200）。
 
 ### 第二十四轮：收尾验证
 
