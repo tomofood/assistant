@@ -73,6 +73,10 @@ class InvoiceReviewViewModel(
   private val _state = MutableStateFlow<ReviewUiState>(ReviewUiState.Idle)
   val state: StateFlow<ReviewUiState> = _state.asStateFlow()
 
+  /** 最近一次扫描保留的发票；发票 tab 用它渲染简表，不参与打包逻辑。 */
+  private val _scanned = MutableStateFlow<List<InvoicePreview>>(emptyList())
+  val scanned: StateFlow<List<InvoicePreview>> = _scanned.asStateFlow()
+
   private val _shareOutcome = MutableStateFlow<ShareOutcome?>(null)
   val shareOutcome: StateFlow<ShareOutcome?> = _shareOutcome.asStateFlow()
 
@@ -93,6 +97,7 @@ class InvoiceReviewViewModel(
       try {
         _shareOutcome.value = null
         _sharing.value = false
+        _scanned.value = emptyList()
         _state.value = ReviewUiState.Scanning("清理上次批次…")
         // 上一轮的 ZIP 会随 beginRun 一起清掉，先收掉可能还在跑的延迟删除定时器。
         currentArchive?.let { ArchiveRetention.process.keep(it) }
@@ -115,6 +120,7 @@ class InvoiceReviewViewModel(
 
         _state.value = ReviewUiState.Scanning("解析 PDF 字段…")
         val invoices = scanner.parsePdf(withMetadata)
+        _scanned.value = invoices
 
         val editSession = InvoiceEditSession(invoices)
         session = editSession
@@ -246,6 +252,7 @@ class InvoiceReviewViewModel(
     dialogShown = 0
     _shareOutcome.value = null
     _sharing.value = false
+    _scanned.value = emptyList()
     _state.value = ReviewUiState.Idle
   }
 
@@ -269,6 +276,7 @@ class InvoiceReviewViewModel(
       if (leftover.isNotEmpty()) {
         Log.w(TAG, "preview 仍有 ${leftover.size} 张字段为 null：${leftover.map { it.fileName }}")
       }
+      _scanned.value = rows
       val plan = bundler.plan(rows)
       Log.i(
         TAG,

@@ -19,6 +19,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.example.assistant.ExportTemplates
+import com.example.assistant.InvoiceReview
+import com.example.assistant.Settings
+import com.example.assistant.ui.invoice.InvoiceReviewViewModel
 import com.example.assistant.ui.records.RecordsScreen
 import com.example.assistant.ui.records.RecordsViewModel
 import com.example.assistant.ui.reimbursement.ReimbursementScreen
@@ -38,7 +41,10 @@ private enum class HomeTab(val label: String, val glyph: String) {
  * 发票打包仍以整页压在返回栈上。
  */
 @Composable
-fun HomeScaffold(onNavigate: (NavKey) -> Unit) {
+fun HomeScaffold(
+  onNavigate: (NavKey) -> Unit,
+  invoiceViewModel: InvoiceReviewViewModel,
+) {
   var tab by rememberSaveable { mutableStateOf(HomeTab.INVOICE) }
   val context = LocalContext.current
   val reimbursementViewModel: ReimbursementViewModel =
@@ -66,7 +72,15 @@ fun HomeScaffold(onNavigate: (NavKey) -> Unit) {
   ) { padding ->
     Box(modifier = Modifier.fillMaxSize().padding(padding)) {
       when (tab) {
-        HomeTab.INVOICE -> MainScreen(onItemClick = onNavigate)
+        HomeTab.INVOICE ->
+          MainScreen(
+            viewModel = invoiceViewModel,
+            onScan = {
+              invoiceViewModel.start()
+              onNavigate(InvoiceReview)
+            },
+            onOpenSettings = { onNavigate(Settings) },
+          )
         HomeTab.REIMBURSEMENT -> ReimbursementScreen(reimbursementViewModel)
         HomeTab.RECORDS ->
           RecordsScreen(

@@ -78,7 +78,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 48 套件 / 291 例，8 例 @Ignore，实际执行 283 例）
+# JVM 单测（全量，当前 47 套件 / 289 例，8 例 @Ignore，实际执行 281 例）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -145,6 +145,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 |---|---|
 | `MainActivity` / `Navigation.kt` | 入口；Navigation3，`NavKey` 为 `@Serializable data object`（`Main`、`InvoiceReview`） |
 | `ui/main`, `ui/invoice`, `ui/reimbursement`, `ui/records` | Compose 页面 + ViewModel；**无 DI 框架**，ViewModel 用 `from(context)` 手工装配 |
+| `ui/components` | 共享列表组件：`FilterCard` / `BatchToolbar` / `ListHeader` / `TotalBar` |
 | `mail/` | `InvoiceScanner` 编排层 —— IMAP 连接、取邮件、下载、调用各解析器 |
 | `invoice/` | 纯 Kotlin 领域层（无 Android 依赖，可 JVM 单测）：分组、元数据、PDF 文本、金额/号码裁决、补全、打包 |
 | `reimbursement/` | 报销统计领域层（纯 Kotlin）：记录模型、种类关键词、按 key 去重导入 |
@@ -198,7 +199,18 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 合并去重：日期 + 企业 + 地点 + 类别 + 事由 + 费用 + 备注七字段完全相同视为重复并跳过，任一项不同保留；文件无 id 列，不要为了“按 id 去重”去改导出格式。
 - `.xls` 与加密工作簿按 OLE 头（`D0 CF 11 E0`）拒绝，不能当普通 zip 解析。
 
-## 当前进度（第二十四轮：收尾验证）
+## 当前进度（UI 第一轮：发票 tab + 共享组件）
+
+- 发票 tab 重做：`MainScreen` 改为「扫描状态卡 + 发票简表 + 扫描新发票」，删掉 `Hello Android !`、`Greeting`、`TODO`、`MainScreenViewModel`、`DataRepository`。
+  - 状态：未扫描 / 扫描中（阶段）/ 已扫描 N 张（补全中、待打包）/ 最近打包完成（文件名·张数·大小）/ 扫描未完成。
+  - 简表：日期（88dp）/ 项目 / 金额（88dp），复用 `ListHeader` + `TotalBar`，空态「还没有扫描记录，点击扫描」。
+- 状态共享：`InvoiceReviewViewModel` 提到 `MainNavigation`，`HomeScaffold → MainScreen` 与 `InvoiceReview` 路由共用同一个实例；新增只读 `scanned: StateFlow<List<InvoicePreview>>`（扫描完成、进入 Preview、reset 时更新），不改扫描/补全/打包规则。
+- 共享组件（`ui/components/`）：`FilterCard`（头部 + AnimatedVisibility，内容由调用方传入）、`BatchToolbar`、`ListHeader`（中间列/金额列可参数化）、`TotalBar`（右侧状态文本+颜色可参数化）。报销与工作记录已改用；筛选字段本身仍是各页私有（`ReimbursementFilterFields` / `RecordFilterFields`）。
+- 验证：JVM **47 套件 / 289 例**（8 @Ignore，281 执行，0 失败；删掉了 2 个模板占位用例）；真机 `MainScreenTest` 2 例、`RecordsScreenUiTest` 1 例通过；报销页实拍 34 行/合计 ¥2554.80 与重构前一致。
+- 已知问题（未改）：`ReimbursementListDeviceTest` 的 `state.first { !it.loading }` 会读到 `loading=false` 但 `visible` 尚未计算的中间态（`ReimbursementViewModel.reload` 先置 loading=false，再 `recompute()`），测试偶发/稳定报 0 行；与本次 UI 重构无关，待后续把 loading=false 与 visible 合并到同一次 update。
+- 本轮不做：AppBar 统一、设计 token、列表行/弹窗/按钮样式统一、图标替换。
+
+### 第二十四轮：收尾验证
 
 - 设置页（真机，用设备已存凭据走同一条保存路径）：IMAP `验证通过，凭据已加密保存`（4***@qq.com）；OSS 探针 `连接成功（写入探针并删除），配置已保存`（endpoint / bucket / prefix=workload）。
 - 发票扫描：`-e limit 100 -e from 2026-06-01 -e to 2026-07-31` → 两遍均 **19 UID / 45 附件 / 35 张**，第二遍 45/45 复用，0 失败。全量收件箱（不带 from/to）当前是 **73 UID / 109 附件 / 89 张**——45/35 是区间基线，不是收件箱总量，扫描类测试必须带日期区间。

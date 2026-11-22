@@ -66,6 +66,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.assistant.ui.components.BatchToolbar
+import com.example.assistant.ui.components.FilterCard
+import com.example.assistant.ui.components.ListHeader
+import com.example.assistant.ui.components.TotalBar
 import com.example.assistant.records.ExportTemplate
 import com.example.assistant.records.LocationSuggestion
 import com.example.assistant.records.RecordCategory
@@ -161,7 +165,10 @@ fun RecordsScreen(
 
     if (state.batchMode) {
       BatchToolbar(
-        state = state,
+        selectedCount = state.selectedVisible.size,
+        exporting = state.exporting,
+        deleting = state.deleting,
+        message = state.actionMessage,
         onSelectAll = viewModel::selectAllVisible,
         onClear = viewModel::clearSelection,
         onExport = {
@@ -187,26 +194,32 @@ fun RecordsScreen(
     }
 
     FilterCard(
-      state = state,
+      filterActive = state.filterActive,
+      summary = state.summary,
+      expanded = state.filterExpanded,
       onToggle = viewModel::toggleFilterExpanded,
-      onDateMode = viewModel::setDateMode,
-      onPickRange = { showRangePicker = true },
-      onCompanyQuery = viewModel::setCompanyQuery,
-      onLocationQuery = viewModel::setLocationQuery,
-      onToggleCategory = { category ->
-        val next =
-          if (category in state.filter.categories) state.filter.categories - category
-          else state.filter.categories + category
-        viewModel.setCategories(next)
-      },
-      onToggleReason = { reason ->
-        val next =
-          if (reason in state.filter.reasons) state.filter.reasons - reason
-          else state.filter.reasons + reason
-        viewModel.setReasons(next)
-      },
-      onReset = viewModel::resetFilters,
-    )
+    ) {
+      RecordFilterFields(
+        state = state,
+        onDateMode = viewModel::setDateMode,
+        onPickRange = { showRangePicker = true },
+        onCompanyQuery = viewModel::setCompanyQuery,
+        onLocationQuery = viewModel::setLocationQuery,
+        onToggleCategory = { category ->
+          val next =
+            if (category in state.filter.categories) state.filter.categories - category
+            else state.filter.categories + category
+          viewModel.setCategories(next)
+        },
+        onToggleReason = { reason ->
+          val next =
+            if (reason in state.filter.reasons) state.filter.reasons - reason
+            else state.filter.reasons + reason
+          viewModel.setReasons(next)
+        },
+        onReset = viewModel::resetFilters,
+      )
+    }
     HorizontalDivider()
 
     when {
@@ -226,7 +239,7 @@ fun RecordsScreen(
         }
 
       else -> {
-        ListHeader()
+        ListHeader(middleTitle = "企业 / 地点 · 类别 · 事由", amountTitle = "费用")
         LazyColumn(modifier = Modifier.weight(1f)) {
           items(state.visible, key = { it.id }) { record ->
             RecordRow(
@@ -242,7 +255,11 @@ fun RecordsScreen(
       }
     }
 
-    TotalBar(state.totals, state.filterActive)
+    TotalBar(
+      text = totalLine(state.totals.count, state.totals.feeCents),
+      trailing = if (state.filterActive) "已筛选" else null,
+      trailingColor = MaterialTheme.colorScheme.primary,
+    )
   }
 
   if (showRangePicker) {
@@ -422,9 +439,8 @@ fun RecordsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun FilterCard(
+private fun RecordFilterFields(
   state: RecordsUiState,
-  onToggle: () -> Unit,
   onDateMode: (RecordDateMode) -> Unit,
   onPickRange: () -> Unit,
   onCompanyQuery: (String) -> Unit,
@@ -433,112 +449,71 @@ private fun FilterCard(
   onToggleReason: (String) -> Unit,
   onReset: () -> Unit,
 ) {
-  Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-    Column {
-      Row(
-        modifier =
-          Modifier.fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          if (state.filterActive) "筛选中" else "全部",
-          style = MaterialTheme.typography.titleSmall,
-          color =
-            if (state.filterActive) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-          state.summary,
-          modifier = Modifier.weight(1f),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          if (state.filterExpanded) "收起" else "展开",
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.primary,
-        )
-      }
+  GroupLabel("日期")
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    DateChip("全部", RecordDateMode.ALL, state.filter, onDateMode)
+    DateChip("本月", RecordDateMode.THIS_MONTH, state.filter, onDateMode)
+    DateChip("上月", RecordDateMode.LAST_MONTH, state.filter, onDateMode)
+    DateChip("本年", RecordDateMode.THIS_YEAR, state.filter, onDateMode)
+    DateChip("上年", RecordDateMode.LAST_YEAR, state.filter, onDateMode)
+    FilterChip(
+      selected = state.filter.dateMode == RecordDateMode.RANGE,
+      onClick = onPickRange,
+      label = { Text(rangeChipLabel(state.filter)) },
+    )
+  }
 
-      AnimatedVisibility(visible = state.filterExpanded) {
-        Column(
-          modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          GroupLabel("日期")
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            DateChip("全部", RecordDateMode.ALL, state.filter, onDateMode)
-            DateChip("本月", RecordDateMode.THIS_MONTH, state.filter, onDateMode)
-            DateChip("上月", RecordDateMode.LAST_MONTH, state.filter, onDateMode)
-            DateChip("本年", RecordDateMode.THIS_YEAR, state.filter, onDateMode)
-            DateChip("上年", RecordDateMode.LAST_YEAR, state.filter, onDateMode)
-            FilterChip(
-              selected = state.filter.dateMode == RecordDateMode.RANGE,
-              onClick = onPickRange,
-              label = { Text(rangeChipLabel(state.filter)) },
-            )
-          }
+  GroupLabel("企业名称")
+  OutlinedTextField(
+    value = state.filter.companyQuery,
+    onValueChange = onCompanyQuery,
+    singleLine = true,
+    placeholder = { Text("包含…") },
+    modifier = Modifier.fillMaxWidth(),
+  )
 
-          GroupLabel("企业名称")
-          OutlinedTextField(
-            value = state.filter.companyQuery,
-            onValueChange = onCompanyQuery,
-            singleLine = true,
-            placeholder = { Text("包含…") },
-            modifier = Modifier.fillMaxWidth(),
-          )
+  GroupLabel("地点")
+  OutlinedTextField(
+    value = state.filter.locationQuery,
+    onValueChange = onLocationQuery,
+    singleLine = true,
+    placeholder = { Text("包含…") },
+    modifier = Modifier.fillMaxWidth(),
+  )
 
-          GroupLabel("地点")
-          OutlinedTextField(
-            value = state.filter.locationQuery,
-            onValueChange = onLocationQuery,
-            singleLine = true,
-            placeholder = { Text("包含…") },
-            modifier = Modifier.fillMaxWidth(),
-          )
-
-          GroupLabel("报告类别")
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            RecordCategory.BUILT_IN.forEach { category ->
-              FilterChip(
-                selected = category in state.filter.categories,
-                onClick = { onToggleCategory(category) },
-                label = { Text(category) },
-              )
-            }
-          }
-
-          GroupLabel("事由")
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            state.reasonOptions.forEach { reason ->
-              FilterChip(
-                selected = reason in state.filter.reasons,
-                onClick = { onToggleReason(reason) },
-                label = { Text(reason) },
-              )
-            }
-          }
-
-          if (state.filterActive) {
-            TextButton(onClick = onReset) { Text("清除筛选") }
-          }
-        }
-      }
+  GroupLabel("报告类别")
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    RecordCategory.BUILT_IN.forEach { category ->
+      FilterChip(
+        selected = category in state.filter.categories,
+        onClick = { onToggleCategory(category) },
+        label = { Text(category) },
+      )
     }
+  }
+
+  GroupLabel("事由")
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    state.reasonOptions.forEach { reason ->
+      FilterChip(
+        selected = reason in state.filter.reasons,
+        onClick = { onToggleReason(reason) },
+        label = { Text(reason) },
+      )
+    }
+  }
+
+  if (state.filterActive) {
+    TextButton(onClick = onReset) { Text("清除筛选") }
   }
 }
 
@@ -609,77 +584,7 @@ private fun Long.toUtcDate(): LocalDate =
 
 // ------------------------------------------------------------------ 批量选择
 
-@Composable
-private fun BatchToolbar(
-  state: RecordsUiState,
-  onSelectAll: () -> Unit,
-  onClear: () -> Unit,
-  onExport: () -> Unit,
-  onDelete: () -> Unit,
-) {
-  val canAct = state.selectedVisible.isNotEmpty()
-  Surface(tonalElevation = 2.dp) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-    ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-          "已选 ${state.selectedVisible.size} 条",
-          modifier = Modifier.weight(1f),
-          style = MaterialTheme.typography.titleSmall,
-        )
-        TextButton(onClick = onSelectAll) { Text("全选") }
-        TextButton(onClick = onClear) { Text("全不选") }
-      }
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onExport, enabled = canAct && !state.exporting) {
-          Text(if (state.exporting) "导出中…" else "导出所选")
-        }
-        TextButton(onClick = onDelete, enabled = canAct && !state.deleting) {
-          Text("删除所选", color = MaterialTheme.colorScheme.error)
-        }
-      }
-      state.actionMessage?.let { message ->
-        Text(
-          message,
-          modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-    }
-  }
-}
-
 // ------------------------------------------------------------------ 列表与合计
-
-@Composable
-private fun ListHeader() {
-  Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-    Text(
-      "日期",
-      modifier = Modifier.width(88.dp),
-      style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Text(
-      "企业 / 地点 · 类别 · 事由",
-      modifier = Modifier.weight(1f),
-      style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Text(
-      "费用",
-      modifier = Modifier.width(88.dp),
-      style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.End,
-    )
-  }
-  HorizontalDivider()
-}
 
 @Composable
 private fun RecordRow(
@@ -740,29 +645,6 @@ private fun RecordRow(
     )
   }
   HorizontalDivider()
-}
-
-@Composable
-private fun TotalBar(totals: RecordTotals, filterActive: Boolean) {
-  Surface(tonalElevation = 3.dp) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        totalLine(totals.count, totals.feeCents),
-        modifier = Modifier.weight(1f),
-        style = MaterialTheme.typography.titleSmall,
-      )
-      if (filterActive) {
-        Text(
-          "已筛选",
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.primary,
-        )
-      }
-    }
-  }
 }
 
 // ------------------------------------------------------------------ 编辑弹窗

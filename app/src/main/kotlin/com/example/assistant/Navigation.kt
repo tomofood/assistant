@@ -17,6 +17,9 @@ import com.example.assistant.ui.settings.SettingsViewModel
 @Composable
 fun MainNavigation() {
   val backStack = rememberNavBackStack(Main)
+  val context = LocalContext.current
+  val invoiceViewModel: InvoiceReviewViewModel =
+    viewModel { InvoiceReviewViewModel.from(context) }
 
   NavDisplay(
     backStack = backStack,
@@ -24,7 +27,10 @@ fun MainNavigation() {
     entryProvider =
       entryProvider {
         entry<Main> {
-          HomeScaffold(onNavigate = { key -> backStack.add(key) })
+          HomeScaffold(
+            onNavigate = { key -> backStack.add(key) },
+            invoiceViewModel = invoiceViewModel,
+          )
         }
         entry<Settings> {
           val context = LocalContext.current
@@ -34,10 +40,9 @@ fun MainNavigation() {
           )
         }
         entry<InvoiceReview> {
-          val context = LocalContext.current
           InvoiceReviewScreen(
             onBack = { backStack.removeLastOrNull() },
-            viewModel = viewModel { InvoiceReviewViewModel.from(context) },
+            viewModel = invoiceViewModel,
           )
         }
         entry<ExportTemplates> {
