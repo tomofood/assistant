@@ -13,7 +13,8 @@ import kotlinx.serialization.json.Json
 /**
  * 工作记录的 Room 存储（README §4.10.1）。
  *
- * 七个内置字段各自一列（排序/筛选/合计用），[extras] 存自定义字段值的 JSON（按字段 id）。
+ * 七个内置字段各自一列（排序/筛选/合计用）；[extras] 仅为兼容旧备份保留，
+ * **自定义字段功能已取消**，不再写入新值。
  * [date] 存 ISO-8601 字符串（`2026-10-25`），读不出的坏值按 null 处理。
  */
 @Entity(tableName = "records")

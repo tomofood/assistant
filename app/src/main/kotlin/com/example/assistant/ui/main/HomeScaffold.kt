@@ -72,7 +72,13 @@ fun HomeScaffold(
         HomeTab.entries.forEach { item ->
           NavigationBarItem(
             selected = tab == item,
-            onClick = { tab = item },
+            onClick = {
+              if (tab != item) {
+                tab = item
+                // 发票打包后会自动写进报销统计；切到该 tab 时重读一次，不置 loading。
+                if (item == HomeTab.REIMBURSEMENT) reimbursementViewModel.refresh()
+              }
+            },
             icon = {
               Icon(
                 imageVector = if (tab == item) item.filledIcon else item.outlinedIcon,

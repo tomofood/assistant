@@ -33,7 +33,6 @@ class SettingsScanSectionTest {
       scanSettingsStore = scanStore,
       imapValidator = FakeValidator,
       ossProbe = FakeProbe,
-      wechatAppId = "",
     )
 
     composeTestRule.setContent { Theme { SettingsScreen(onBack = {}, viewModel = vm) } }

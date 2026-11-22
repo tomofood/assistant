@@ -41,7 +41,7 @@ import com.example.assistant.ui.components.LoadingButton
 import com.example.assistant.ui.theme.Dimens
 
 /**
- * 设置页：发票扫描默认参数、IMAP 凭据、OSS 配置、微信 AppID（只读）。
+ * 设置页：发票扫描默认参数、IMAP 凭据、OSS 配置。
  *
  * 保存按钮都先做服务器/OSS 探测，成功后才落库；Secret 与授权码使用密码输入框。
  */
@@ -186,20 +186,6 @@ internal fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel) {
         onClick = viewModel::saveOss,
       )
       state.ossMessage?.let { Message(it, isError = state.ossMessageIsError) }
-
-      HorizontalDivider()
-
-      SectionTitle("微信")
-      Text(
-        if (state.wechatAppId.isBlank()) "AppID：未配置（分享直接走系统面板）"
-        else "AppID：${state.wechatAppId}",
-        style = MaterialTheme.typography.bodyMedium,
-      )
-      Text(
-        "AppID 来自构建配置，不可在应用内修改。",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
     }
   }
 

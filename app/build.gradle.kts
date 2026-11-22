@@ -8,25 +8,6 @@ plugins {
   alias(libs.plugins.ksp)
 }
 
-// 本地配置：微信 AppID 只从 local.properties 读取，不硬编码、不入库。
-// providers.fileContents 让该文件成为配置缓存（configuration cache）的跟踪输入。
-val localPropertiesText =
-  providers
-    .fileContents(rootProject.layout.projectDirectory.file("local.properties"))
-    .asText
-    .orNull
-
-val localProperties =
-  Properties().apply { localPropertiesText?.let { load(StringReader(it)) } }
-
-fun localString(key: String): String =
-  localProperties
-    .getProperty(key, "")
-    .replace("\\", "\\\\")
-    .replace("\"", "\\\"")
-
-val wechatAppId: String = localString("wechat.appId")
-
 // 正式签名：key.properties 不入库；文件缺失或字段不全时回退 debug 签名（README §5.3）。
 val keyPropertiesFile = rootProject.layout.projectDirectory.file("key.properties")
 val keyPropertiesText = providers.fileContents(keyPropertiesFile).asText.orNull
@@ -49,8 +30,6 @@ android {
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
-
-    buildConfigField("String", "WECHAT_APP_ID", "\"$wechatAppId\"")
   }
 
   signingConfigs {
@@ -165,9 +144,6 @@ dependencies {
 
   // PDF 文本提取：tom-roush 的 PDFBox Android 移植版（桌面版依赖 java.awt，不可直接用）
   implementation(libs.pdfbox.android)
-
-  // 微信 OpenSDK：只用于分享 ZIP 到会话，AppID 未配置时由 ShareCoordinator 回退系统面板
-  implementation(libs.wechat.sdk.android)
 }
 
 ksp {

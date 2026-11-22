@@ -111,6 +111,27 @@ class ReimbursementViewModel(
     }
   }
 
+  /**
+   * 重读 Room 并重算列表/合计，但**不置 loading**。
+   *
+   * 切到报销 tab 时调用：发票打包后自动导入的新行立刻可见，已有列表不会闪一下空。
+   * 首次加载与云端恢复仍走 [reload]。
+   */
+  fun refresh() {
+    viewModelScope.launch {
+      val records = runCatching { repository.getAll() }.getOrElse { return@launch }
+      _state.update { current ->
+        current.copy(
+          loading = false,
+          records = records,
+          categoryOptions = categoryOptions(records, current.customCategories),
+          selectedKeys = current.selectedKeys.intersect(records.map { record -> record.key }.toSet()),
+        )
+      }
+      recompute()
+    }
+  }
+
   fun toggleFilterExpanded() {
     _state.update { it.copy(filterExpanded = !it.filterExpanded) }
   }

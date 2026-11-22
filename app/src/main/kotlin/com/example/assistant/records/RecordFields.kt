@@ -14,14 +14,15 @@ enum class RecordFieldType {
 /**
  * 工作记录字段定义；`extras` 的自定义字段也用它描述。
  *
- * 内置七项由 [RecordFields.BUILT_IN] 提供；以后新增自定义字段时追加 `builtIn=false` 项即可，
- * 不改变备份 JSON 的顶层结构。
+ * 内置七项由 [RecordFields.BUILT_IN] 提供。**自定义字段功能已取消**：`builtIn=false` 仅为
+ * 兼容旧备份 JSON 的读取保留，不再提供新增/编辑入口，也不要实现自定义字段 UI。
  */
 @Serializable
 data class RecordFieldDefinition(
   val id: String,
   val label: String,
   val type: RecordFieldType,
+  /** 兼容旧备份：内置项为 true；自定义字段已取消，不再产生 false 项。 */
   val builtIn: Boolean = true,
   val options: List<String> = emptyList(),
 )

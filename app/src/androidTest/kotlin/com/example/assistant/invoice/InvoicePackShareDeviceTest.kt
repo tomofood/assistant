@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.assistant.data.reimbursement.ReimbursementRepository
 import com.example.assistant.invoice.InvoiceScanRange.Between
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
 import com.example.assistant.ui.invoice.InvoiceSelection
@@ -104,6 +105,18 @@ class InvoicePackShareDeviceTest {
       assertTrue("应提示已打包 2 张，实际：$message", message!!.startsWith("已打包 2 张"))
       // 未勾选的 33 张仍留在列表里，方便继续分批打包。
       assertEquals(35, vm.scanned.value.size)
+
+      // 打包成功即自动写进报销统计（plan.rows，含补全后的编辑值）。
+      val pickedIds = picked.map { it.stableId }.toSet()
+      val expectedKeys =
+        vm.scanned.value.filter { it.stableId in pickedIds }.map { it.reimbursementKey() }
+      val stored = ReimbursementRepository.from(context).getAll()
+      val storedKeys = stored.map { it.key }.toSet()
+      Log.i(TAG, "reimbursement expected=$expectedKeys total=${stored.size}")
+      assertTrue(
+        "报销统计应包含本次 2 张：$expectedKeys，实际 keys=$storedKeys",
+        storedKeys.containsAll(expectedKeys),
+      )
     } finally {
       vm.consumeMessage()
     }

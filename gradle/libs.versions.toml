@@ -21,7 +21,6 @@ tink = "1.24.0"
 kotlinxSerialization = "1.13.0"
 angusMail = "2.0.5"
 pdfboxAndroid = "2.0.27.0"
-wechatSdk = "6.8.40"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -54,7 +53,6 @@ tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 angus-mail = { module = "org.eclipse.angus:angus-mail", version.ref = "angusMail" }
 pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfboxAndroid" }
-wechat-sdk-android = { module = "com.tencent.mm.opensdk:wechat-sdk-android", version.ref = "wechatSdk" }
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 
 [plugins]

@@ -5,16 +5,15 @@ import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.example.assistant.BuildConfig
 import java.io.File
-import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 真机分享复验：取 archives/ 下最新的 ZIP，走真实 ShareCoordinator。
+ * 真机分享复验：取 archives/ 下最新的 ZIP，走真实 ShareCoordinator（只用系统面板）。
  *
  * ```bash
  * MSYS_NO_PATHCONV=1 adb shell am instrument -w \
@@ -23,8 +22,7 @@ import org.junit.runner.RunWith
  *   com.example.assistant.test/androidx.test.runner.AndroidJUnitRunner
  * ```
  *
- * AppID 未配置时应断言：通道 SYSTEM、原因「AppID 未配置」、系统面板成功拉起。
- * 配置了 AppID 时只记录通道与原因，不武断要求走微信（签名未登记等情况会回退）。
+ * 断言：系统面板成功拉起、无失败原因。
  */
 @RunWith(AndroidJUnit4::class)
 class ShareDeviceTest {
@@ -59,15 +57,12 @@ class ShareDeviceTest {
 
     Log.i(
       TAG,
-      "share file=${zip!!.name} bytes=${zip.length()} channel=${result.channel} " +
-        "accepted=${result.accepted} reason=${result.reason} message=${result.message}",
+      "share file=${zip!!.name} bytes=${zip.length()} accepted=${result.accepted} " +
+        "reason=${result.reason} message=${result.message}",
     )
 
-    if (BuildConfig.WECHAT_APP_ID.isBlank()) {
-      assertEquals(ShareChannel.SYSTEM, result.channel)
-      assertEquals("AppID 未配置", result.reason)
-      assertTrue("系统面板应成功拉起", result.accepted)
-    }
+    assertTrue("系统面板应成功拉起", result.accepted)
+    assertNull(result.reason)
   }
 
   private companion object {

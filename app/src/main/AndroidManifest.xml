@@ -3,8 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 只用系统分享面板；微信是否可分享由系统 chooser 自己决定，不再查询微信包。 -->
     <queries>
-        <package android:name="com.tencent.mm" />
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="*/*" />
@@ -29,15 +29,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 微信回调页：类名必须是 <applicationId>.wxapi.WXEntryActivity -->
-        <activity
-            android:name=".wxapi.WXEntryActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:taskAffinity="${applicationId}"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <!-- 系统分享回退：只映射 files/archives/，不写 root-path -->
+        <!-- 系统分享：只映射 files/archives/，不写 root-path -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

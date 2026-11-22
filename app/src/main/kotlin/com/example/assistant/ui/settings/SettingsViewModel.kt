@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.assistant.BuildConfig
 import com.example.assistant.backup.OssConnectionProbe
 import com.example.assistant.backup.OssProbe
 import com.example.assistant.data.settings.InvoiceScanSettings
@@ -48,7 +47,6 @@ internal data class SettingsUiState(
   val ossBusy: Boolean = false,
   val ossMessage: String? = null,
   val ossMessageIsError: Boolean = false,
-  val wechatAppId: String = "",
   val scanRange: InvoiceScanRange = InvoiceScanRange.All,
   val scanLimitText: String = InvoiceScanSettings.DEFAULT_LIMIT.toString(),
   val scanLimitError: Boolean = false,
@@ -57,7 +55,7 @@ internal data class SettingsUiState(
 )
 
 /**
- * 设置页：IMAP 凭据 + OSS 配置 + 微信 AppID（只读）。
+ * 设置页：IMAP 凭据 + OSS 配置 + 发票扫描范围。
  *
  * - IMAP 保存前先真实登录 imap.qq.com:993，成功才写 DataStore + Tink；
  * - OSS 保存前写 1 字节探针再删，成功才落库；
@@ -69,10 +67,9 @@ internal class SettingsViewModel(
   private val scanSettingsStore: InvoiceScanSettingsStore,
   private val imapValidator: ImapValidator,
   private val ossProbe: OssProbe,
-  private val wechatAppId: String,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-  private val _state = MutableStateFlow(SettingsUiState(wechatAppId = wechatAppId))
+  private val _state = MutableStateFlow(SettingsUiState())
   val state: StateFlow<SettingsUiState> = _state.asStateFlow()
 
   private var savedOssSecret: String = ""
@@ -104,7 +101,6 @@ internal class SettingsViewModel(
           ossKeyId = oss?.keyId.orEmpty(),
           ossSecret = "",
           ossSecretSaved = savedOssSecret.isNotEmpty(),
-          wechatAppId = wechatAppId,
           scanRange = scan?.range ?: InvoiceScanRange.All,
           scanLimitText =
             (scan?.limit ?: InvoiceScanSettings.DEFAULT_LIMIT).toString(),
@@ -340,7 +336,6 @@ internal class SettingsViewModel(
         scanSettingsStore = createInvoiceScanSettingsStore(appContext),
         imapValidator = ImapCredentialValidator(),
         ossProbe = OssConnectionProbe(),
-        wechatAppId = BuildConfig.WECHAT_APP_ID,
       )
     }
   }

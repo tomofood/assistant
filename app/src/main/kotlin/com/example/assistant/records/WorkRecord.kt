@@ -6,7 +6,7 @@ import java.time.LocalDate
  * 工作记录的一行（README §4.10）。
  *
  * 七个内置字段：日期 / 企业名称 / 地点 / 报告类别 / 事由 / 费用 / 备注。
- * [feeCents] 一律整数分；[extras] 存备注以外的自定义字段值（按字段 id），本轮无自定义字段 UI。
+ * [feeCents] 一律整数分；[extras] 仅为兼容旧备份保留，**自定义字段功能已取消**（不再提供 UI，也不要实现）。
  *
  * @property id Room 自增主键；0 表示还没入库。
  * @property date 读不出的坏日期为 null，**不填今天**。

@@ -342,6 +342,38 @@ class ReimbursementViewModelTest {
   }
 
   @Test
+  fun `切到报销 tab 的 refresh 读到新导入行且不置 loading`() = runTest(dispatcher) {
+    val dao = FakeDao(records.take(2).map { it.toEntity() })
+    val vm =
+      ReimbursementViewModel(
+        repository = ReimbursementRepository(dao),
+        filterStore = FakeStore(),
+        categoryStore = FakeCategoryStore(),
+        exporter = FakeExporter(),
+        backup = FakeBackup(),
+        today = { LocalDate.of(2026, 8, 1) },
+        ioDispatcher = dispatcher,
+      )
+    advanceUntilIdle()
+    assertEquals(2, vm.state.value.records.size)
+    assertFalse(vm.state.value.loading)
+
+    // 模拟发票打包后自动导入第 3 条。
+    dao.rows["no:3"] = records[2].toEntity()
+
+    vm.refresh()
+    assertFalse("refresh 不应回到 loading=true", vm.state.value.loading)
+    advanceUntilIdle()
+
+    val state = vm.state.value
+    assertFalse(state.loading)
+    assertEquals(3, state.records.size)
+    assertEquals(3, state.visible.size)
+    assertEquals(1800L, state.totals.totalCents)
+    assertEquals(1, state.totals.missingAmountCount)
+  }
+
+  @Test
   fun `清除筛选回到全部`() = runTest(dispatcher) {
     val store = FakeStore(ReimbursementFilter(categories = setOf("餐饮")))
     val vm = viewModel(store)

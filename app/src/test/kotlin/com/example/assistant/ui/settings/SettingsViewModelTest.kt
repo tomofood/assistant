@@ -98,14 +98,12 @@ class SettingsViewModelTest {
     validator: FakeValidator = FakeValidator(),
     probe: FakeProbe = FakeProbe(),
     scanStore: FakeScanStore = FakeScanStore(),
-    appId: String = "wx-test-appid",
   ) = SettingsViewModel(
     imapStore = imapStore,
     recordSettingsStore = settingsStore,
     scanSettingsStore = scanStore,
     imapValidator = validator,
     ossProbe = probe,
-    wechatAppId = appId,
     ioDispatcher = dispatcher,
   )
 
@@ -131,7 +129,6 @@ class SettingsViewModelTest {
     assertEquals("key-id", state.ossKeyId)
     assertEquals("", state.ossSecret)
     assertTrue(state.ossSecretSaved)
-    assertEquals("wx-test-appid", state.wechatAppId)
   }
 
   @Test

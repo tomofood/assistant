@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.assistant.data.reimbursement.ReimbursementRepository
 import com.example.assistant.data.settings.InvoiceScanSettings
 import com.example.assistant.data.settings.InvoiceScanSettingsStore
 import com.example.assistant.data.settings.createInvoiceScanSettingsStore
@@ -22,7 +23,6 @@ import com.example.assistant.mail.ArchiveRetention
 import com.example.assistant.mail.InvoiceScanner
 import com.example.assistant.mail.ReadCancellation
 import com.example.assistant.mail.ReadCancelledException
-import com.example.assistant.share.ShareChannel
 import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.share.ShareOutcome
 import com.example.assistant.share.shareCoordinator
@@ -66,12 +66,16 @@ sealed interface ReviewUiState {
  *
  * 临时文件生命周期（README §4.5.5）：`beginRun()` 扫描前清 invoices/extracted/archives；
  * 分享受理成功 90 秒后删 ZIP、失败保留；`endRun()` 在打包分享结束后清 invoices/extracted。
+ *
+ * 打包成功后把进入 ZIP 的发票写进报销统计（[ReimbursementRepository.importSharedInvoices]）：
+ * 幂等（同 key 跳过、保留用户编辑），失败只记日志，不影响分享结果。
  */
 class InvoiceReviewViewModel(
   private val scanner: InvoiceScanner,
   filesDir: java.io.File,
   private val shareCoordinator: ShareCoordinator,
   private val scanSettingsStore: InvoiceScanSettingsStore,
+  private val reimbursementRepository: ReimbursementRepository,
 ) : ViewModel() {
   private val bundler = InvoiceBundler(scanner.invoicesDir, java.io.File(filesDir, "archives"))
 
@@ -373,7 +377,8 @@ class InvoiceReviewViewModel(
           when (val outcome = bundler.build(rows, cancellation)) {
             is BundleOutcome.Success -> {
               session = null
-              shareAfterPack(outcome.result, cancellation)
+              val imported = importIntoReimbursement(outcome.result, cancellation)
+              shareAfterPack(outcome.result, cancellation, imported)
             }
             is BundleOutcome.Rejected -> {
               session = null
@@ -401,8 +406,29 @@ class InvoiceReviewViewModel(
       }
   }
 
+  /**
+   * 把本次进入 ZIP 的发票写进报销统计。
+   *
+   * 只读 [BundleResult.plan] 里的行，不重新解析；失败只记日志，不影响打包与分享。
+   * 取消发生在导入前时直接返回 0，避免取消后仍写库。
+   */
+  private suspend fun importIntoReimbursement(
+    result: BundleResult,
+    cancellation: ReadCancellation,
+  ): Int {
+    if (cancellation.isCancelled) return 0
+    return try {
+      reimbursementRepository.importSharedInvoices(result.plan.rows)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (error: Exception) {
+      Log.w(TAG, "reimbursement import failed: ${error.javaClass.simpleName}: ${error.message}")
+      0
+    }
+  }
+
   /** 打包成功后立即分享；分享受理则 90 秒后删 ZIP，否则保留文件并提示原因。 */
-  private fun shareAfterPack(result: BundleResult, cancellation: ReadCancellation) {
+  private fun shareAfterPack(result: BundleResult, cancellation: ReadCancellation, imported: Int) {
     if (cancellation.isCancelled) {
       result.file.delete()
       _state.value = ReviewUiState.Idle
@@ -413,7 +439,6 @@ class InvoiceReviewViewModel(
       runCatching { shareCoordinator.share(result.file) }
         .getOrElse { error ->
           ShareOutcome(
-            channel = ShareChannel.SYSTEM,
             accepted = false,
             reason = "分享异常：${error.javaClass.simpleName}",
             message = "分享异常：${error.javaClass.simpleName}",
@@ -421,18 +446,20 @@ class InvoiceReviewViewModel(
         }
 
     val count = result.plan.pdfCount
+    val importText =
+      if (imported > 0) "，已加入报销统计 $imported 张" else "（报销统计已是最新）"
     if (outcome.accepted) {
       ArchiveRetention.process.scheduleDeleteAfterShare(result.file)
       currentArchive = null
-      _message.value = "已打包 $count 张"
+      _message.value = "已打包 $count 张$importText"
     } else {
       ArchiveRetention.process.keep(result.file)
-      _message.value = "已打包 $count 张，分享失败：${outcome.reason ?: "未知原因"}"
+      _message.value = "已打包 $count 张$importText，分享失败：${outcome.reason ?: "未知原因"}"
     }
     Log.i(
       TAG,
-      "share channel=${outcome.channel} accepted=${outcome.accepted} " +
-        "reason=${outcome.reason} file=${result.fileName}",
+      "share accepted=${outcome.accepted} reason=${outcome.reason} imported=$imported " +
+        "file=${result.fileName}",
     )
     _state.value = ReviewUiState.Idle
     scanner.endRun()
@@ -447,6 +474,7 @@ class InvoiceReviewViewModel(
         filesDir = context.applicationContext.filesDir,
         shareCoordinator = shareCoordinator(context),
         scanSettingsStore = createInvoiceScanSettingsStore(context.applicationContext),
+        reimbursementRepository = ReimbursementRepository.from(context.applicationContext),
       )
   }
 }

@@ -1,5 +1,10 @@
 # Agent 约束 — 工作助手 Android 原生版
 
+## 功能范围（已取消，不要实现）
+- 报销统计的 Excel 导入：从未实现，也不再实现；不要新增导入入口、解析器或相关测试。
+- 工作记录的「自定义字段」：功能已取消。`WorkRecord.extras` / `WorkRecordEntity.extras` / `RecordFieldDefinition.builtIn` 只为兼容旧备份与旧数据库保留，**不要**新增字段定义 UI、编辑入口或写入逻辑。
+- 微信 OpenSDK / AppID：不再接入微信 SDK，不读取也不配置 `wechat.appId`；分享只走系统分享面板（`Intent.ACTION_SEND`），微信由用户在系统面板里自行选择。
+
 ## 语言与框架
 - Kotlin only。UI 一律用 Jetpack Compose，禁止生成 XML 布局文件。
 - 依赖版本必须与 AGP / Kotlin 兼容，不确定时先查询官方文档再写。
@@ -35,7 +40,6 @@
 
 ## 隐私与密钥
 - 授权码/OSS Secret 只存 DataStore + Tink（AEAD，密钥集由 Android Keystore 包裹；EncryptedSharedPreferences 已废弃，不再新增），日志用 maskSecret / maskEmail。
-- 微信 AppID 走 BuildConfig 或 local.properties，不硬编码。
 - 邮件方向只连 imap.qq.com:993，不使用明文传输。
 
 ## 修改规则
@@ -78,7 +82,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 49 套件 / 303 例，8 例 @Ignore，实际执行 295 例）
+# JVM 单测（全量，当前 49 套件 / 299 例，8 例 @Ignore，实际执行 291 例）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -138,7 +142,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | `RecordsImportDeviceTest` | `assistant.records.import` | 导出 5 条 → 删本地 → 导入（替换）→ 逐字段比对 + 快照 + 乱序表头 + 非工作记录报错 |
 
 - Git Bash 传设备路径（`/sdcard/...`）前加 `MSYS_NO_PATHCONV=1`，否则被改写成 Windows 路径。
-- `local.properties` 存 `sdk.dir` 与 `wechat.appId`，不入库；`wechat.appId` 可空（微信通道禁用，其余正常）。
+- `local.properties` 只存 `sdk.dir`，不入库。
 - `android` CLI 已在 PATH 中（1.1.x），SDK/模拟器/部署类操作优先用它。
 
 ## 架构总览
@@ -194,6 +198,9 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 关键词：交通优先于餐饮；`配送` 归餐饮；`服务费` 这类通用词不猜，落「其他」。
 - 导入只做内存转换，不写 Room、不改 PDF/OFD/XML；日期/项目/金额读不出保持 null，不填今天、不当 0。
 - Room 的 `upsertAll` **不是 REPLACE**：先查 key 是否存在，存在就跳过。种类/备注允许用户编辑，再次分享同一张票不能把用户值覆盖回解析结果。
+- **唯一入口**：发票打包成功后由 `InvoiceReviewViewModel` 自动导入 `BundleResult.plan.rows`（即进入 ZIP 的行，含被跳过的大文件/缺原件条目）。不提供报销页手动导入按钮，也不导入「已扫描但没打包」的票。
+- 导入失败只记日志，不影响打包与分享结果；提示文案追加「已加入报销统计 X 张」，X=0 时写「报销统计已是最新」。
+- 报销页刷新：`HomeScaffold` 切到「报销统计」tab 时调 `ReimbursementViewModel.refresh()`（重读 Room + recompute，**不置 loading**）；首次加载与云端恢复仍走 `reload()`。
 
 ## 工作记录 Excel 导入规则（第二十三轮定稿）
 
@@ -213,6 +220,29 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 验证：JVM **47 套件 / 289 例**（8 @Ignore，281 执行，0 失败；删掉了 2 个模板占位用例）；真机 `MainScreenTest` 2 例、`RecordsScreenUiTest` 1 例通过；报销页实拍 34 行/合计 ¥2554.80 与重构前一致。
 - 已知问题（未改）：`ReimbursementListDeviceTest` 的 `state.first { !it.loading }` 会读到 `loading=false` 但 `visible` 尚未计算的中间态（`ReimbursementViewModel.reload` 先置 loading=false，再 `recompute()`），测试偶发/稳定报 0 行；与本次 UI 重构无关，待后续把 loading=false 与 visible 合并到同一次 update。
 - 本轮不做：AppBar 统一、设计 token、列表行/弹窗/按钮样式统一、图标替换。
+
+### 第三十二轮：发票打包后自动导入报销统计（2026-11-23）
+
+- 唯一入口：`InvoiceReviewViewModel` 在 `BundleOutcome.Success` 后调用 `ReimbursementRepository.importSharedInvoices(result.plan.rows)`，再走 `shareAfterPack`；**不导入**未打包的扫描结果，也不加报销页手动导入按钮。
+- 依赖注入：`InvoiceReviewViewModel` 构造参数新增 `reimbursementRepository: ReimbursementRepository`，`from(context)` 用 `ReimbursementRepository.from(appContext)` 装配。
+- 失败与取消：`importIntoReimbursement()` 里先看 `ReadCancellation`，已取消返回 0；导入异常只 `Log.w`，不影响打包、分享与 ZIP 保留策略；`CancellationException` 原样抛出。
+- 提示：分享受理 `已打包 N 张，已加入报销统计 X 张`；X=0 → `已打包 N 张（报销统计已是最新）`；分享失败时在末尾追加原因。
+- 刷新：`ReimbursementViewModel.refresh()` 重读 Room + `recompute()`，不置 `loading`；`HomeScaffold` 底栏在 `tab != item && item == REIMBURSEMENT` 时调用，切过去就能看到新行。
+- 测试：`ReimbursementViewModelTest` 新增 1 例（init 2 条 → DAO 插 1 条 → `refresh()` → 3 条 / 合计 1800 / 缺失 1 / `loading` 全程 false）；`InvoicePackShareDeviceTest` 追加断言「本次 2 张的 `reimbursementKey()` 都在 Room 里」。
+- 验证：JVM **49 套件 / 299 例**（8 @Ignore，291 执行，0 失败）；`:app:assembleDebug` + `:app:assembleDebugAndroidTest` 成功。
+
+### 第三十一轮：取消三个未实现/不需要的功能（2026-11-22）
+
+- 取消项（写进文件头「功能范围（已取消，不要实现）」）：
+  - 报销统计 Excel 导入：从未实现，本轮只做范围确认，不再实现。
+  - 工作记录自定义字段：删除功能承诺；`WorkRecord.extras` / `WorkRecordEntity.extras` / `RecordFieldDefinition.builtIn` 仅保留以兼容旧备份与旧库，不再提供 UI/写入。
+  - 微信 OpenSDK / AppID：整条通道删除，只走系统分享面板。
+- 微信清理：删除 `share/WeChatSdkGateway.kt`、`wxapi/WXEntryActivity.kt`（`wxapi/` 目录一并删除）；`ShareCoordinator` 改为 `ShareCoordinator(system: SystemShareLauncher)`，`ShareOutcome` 只留 `accepted / reason / message`；删除 `ShareChannel` 枚举、`MIN_WECHAT_SUPPORT_API`、25MB 上限判断；`shareCoordinator(context)` 只装配 `AndroidSystemShareLauncher`。
+- 构建：`gradle/libs.versions.toml` 删除 `wechatSdk` 与 `wechat-sdk-android`；`app/build.gradle.kts` 删除 `localProperties/localString/wechatAppId`、`buildConfigField WECHAT_APP_ID` 与 OpenSDK 依赖；`local.properties` 清空到只剩 `sdk.dir`。
+- 清单：删除 `<queries><package com.tencent.mm/></queries>` 与 `WXEntryActivity` 声明；保留 `ACTION_SEND` intent 查询与 FileProvider（`files/archives/`）。
+- 设置页：`SettingsUiState.wechatAppId`、构造参数、`load()`、`from()` 与「微信」区全部删除；`BuildConfig` 引用清除。
+- 测试：`ShareCoordinatorTest` 重写为系统面板 3 例（受理成功 / 拉不起 / 自定义 mime）；`ShareDeviceTest` 断言 `accepted=true`、`reason=null`；`TempLifecycleDeviceTest` 日志去掉 `channel`；`SettingsViewModelTest` / `SettingsScanSectionTest` / `SettingsDeviceTest` 去掉 AppID 相关。
+- 验证：JVM **49 套件 / 298 例**（8 @Ignore，290 执行，0 失败）；`:app:assembleDebug` + `:app:assembleDebugAndroidTest` 均成功；`grep -ri wechat app/src` 0 命中。debug APK **26,027,995 字节**（第 30 轮 26,126,411，少约 96KB）。
 
 ### 第三十轮：图标瘦身、core 图标映射与 R8（2026-11-22）
 

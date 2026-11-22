@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.example.assistant.BuildConfig
 import com.example.assistant.backup.OssConnectionProbe
 import com.example.assistant.data.settings.createInvoiceScanSettingsStore
 import com.example.assistant.data.settings.createRecordSettingsStore
@@ -52,7 +51,6 @@ class SettingsDeviceTest {
         scanSettingsStore = createInvoiceScanSettingsStore(context),
         imapValidator = ImapCredentialValidator(),
         ossProbe = OssConnectionProbe(),
-        wechatAppId = BuildConfig.WECHAT_APP_ID,
       )
 
     val loaded = withTimeout(10_000) { vm.state.first { !it.loading } }

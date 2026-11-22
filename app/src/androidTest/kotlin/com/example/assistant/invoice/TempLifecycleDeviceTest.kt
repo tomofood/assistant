@@ -103,7 +103,7 @@ class TempLifecycleDeviceTest {
     val shareOutcome = requireNotNull(shared)
     Log.i(
       TAG,
-      "share channel=${shareOutcome.channel} accepted=${shareOutcome.accepted} " +
+      "share accepted=${shareOutcome.accepted} " +
         "reason=${shareOutcome.reason} message=${shareOutcome.message}",
     )
     if (shareOutcome.accepted) {
