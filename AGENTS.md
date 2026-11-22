@@ -65,7 +65,7 @@
 - 遇到不确定的 Android API，先用 `android docs` 查询，不要猜。
 
 ## 项目导航
-- 完整设计原因见 README.md（Flutter 版，但业务规则通用）。
+- 完整设计原因见 README.md（Android 原生版；历史 Flutter 取舍见 Git 历史）。
 - 工作记录模块的字段与筛选逻辑见 README §4.10。
 - 报销统计的身份键：发票号码优先，空则回退规范化文件名。
 
@@ -94,6 +94,10 @@
 
 # 构建 debug APK + 测试 APK
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+
+# 构建正式签名 release APK（读根目录 key.properties，缺失则回退 debug 签名；R8 首次约 30 分钟）
+./gradlew :app:assembleRelease
+# 产物 app/build/outputs/apk/release/app-release.apk
 
 # 安装（华为真机必须亮屏解锁，否则 InstallStaging 挂起；APK 约 25MB、多 dex）
 adb install -r app/build/outputs/apk/debug/app-debug.apk

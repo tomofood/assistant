@@ -17,5 +17,7 @@ local.properties
 
 # 正式签名配置与密钥库不入库
 key.properties
+# 打好的交付 APK
+/dist/
 *.keystore
 *.jks
