@@ -69,7 +69,7 @@ data class BundlePlan(
 data class BundleResult(
   val file: File,
   val plan: BundlePlan,
-  /** ZIP 内条目名，形如 `<stableId>/<原始文件名>`。 */
+  /** ZIP 内条目名，就是 PDF 原始文件名；重名时自动加 ` (2)` 后缀。 */
   val entryNames: List<String>,
   /** 被跳过的条目（单文件超 40MB、文件缺失），每条都带原因。 */
   val skipped: List<String>,
@@ -102,7 +102,7 @@ sealed interface BundleOutcome {
  * 最终 ZIP 打包（README §4.5.2 / §4.5.5）。
  *
  * - 只放 PDF：OFD/XML 不分享，容器在分组阶段就已解压，这里拿到的一律是一张 PDF；
- * - 条目名 `<stableId>/<原始文件名>`：stableId 隔离子目录，跨票同名不会互相覆盖；
+ * - 条目名直接用 PDF 原始文件名，不建子文件夹；跨票同名时第二个起加 ` (2)`、` (3)` 后缀；
  * - 打包前先算总大小，超 [maxTotalBytes]（默认 512MB）直接拒绝，不写半个文件；
  * - 流式写入（64KB 缓冲），单条目超 [maxEntryBytes]（默认 40MB）跳过并提示；
  * - 取消或失败一律删掉 `.part` 半成品，成功后再改名成最终文件名；
@@ -156,6 +156,7 @@ class InvoiceBundler(
 
       try {
         val entryNames = mutableListOf<String>()
+        val usedNames = mutableSetOf<String>()
         var writtenBytes = 0L
         ZipOutputStream(BufferedOutputStream(FileOutputStream(part), BUFFER_BYTES)).use { zip ->
           resolved.forEach { (invoice, file) ->
@@ -166,7 +167,7 @@ class InvoiceBundler(
               Log.w(TAG, "bundle skip oversize file=${invoice.fileName} bytes=$size")
               return@forEach
             }
-            val entryName = "${invoice.stableId}/${invoice.fileName}"
+            val entryName = uniqueEntryName(invoice.fileName, usedNames)
             zip.putNextEntry(ZipEntry(entryName))
             file.inputStream().use { input ->
               val buffer = ByteArray(BUFFER_BYTES)
@@ -223,6 +224,20 @@ class InvoiceBundler(
         BundleOutcome.Failed("写 ZIP 失败：${error.javaClass.simpleName}")
       }
     }
+
+  /** 同名 PDF 不覆盖：第二份起写成 `名字 (2).pdf`、`名字 (3).pdf`。 */
+  private fun uniqueEntryName(fileName: String, used: MutableSet<String>): String {
+    if (used.add(fileName)) return fileName
+    val dot = fileName.lastIndexOf('.')
+    val base = if (dot > 0) fileName.substring(0, dot) else fileName
+    val extension = if (dot > 0) fileName.substring(dot) else ""
+    var index = 2
+    while (true) {
+      val candidate = "$base ($index)$extension"
+      if (used.add(candidate)) return candidate
+      index++
+    }
+  }
 
   /** 头 4 字节 `PK\x03\x04`；尾部（最后 64KB）里找 `PK\x05\x06`。 */
   private fun probe(file: File): Pair<Boolean, Boolean> {

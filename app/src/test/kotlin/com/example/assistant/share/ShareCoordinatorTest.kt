@@ -45,6 +45,15 @@ class ShareCoordinatorTest {
     assertEquals("application/pdf", system.mime)
   }
 
+  @Test
+  fun `自定义标题原样传给系统面板`() {
+    val system = FakeSystem()
+
+    ShareCoordinator(system).share(tempFile(), chooserTitle = "分享工作记录")
+
+    assertEquals("分享工作记录", system.title)
+  }
+
   private fun tempFile(bytes: Int = 4): File {
     val file = Files.createTempFile("share-test", ".zip").toFile()
     file.writeBytes(ByteArray(bytes))
@@ -55,10 +64,12 @@ class ShareCoordinatorTest {
   private class FakeSystem(private val ok: Boolean = true) : SystemShareLauncher {
     var launched: File? = null
     var mime: String? = null
+    var title: String? = null
 
-    override fun launch(file: File, mime: String): Boolean {
+    override fun launch(file: File, mime: String, chooserTitle: String): Boolean {
       launched = file
       this.mime = mime
+      title = chooserTitle
       return ok
     }
   }

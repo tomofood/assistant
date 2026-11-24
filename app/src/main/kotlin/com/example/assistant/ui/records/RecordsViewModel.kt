@@ -27,6 +27,9 @@ import com.example.assistant.records.RecordSuggestions
 import com.example.assistant.records.RecordTotals
 import com.example.assistant.records.RecordWorkbookImporter
 import com.example.assistant.records.WorkRecord
+import com.example.assistant.share.ShareCoordinator
+import com.example.assistant.share.ShareOutcome
+import com.example.assistant.share.shareCoordinator
 import com.example.assistant.records.ExportTemplate
 import com.example.assistant.records.ExportTemplates
 import java.io.File
@@ -109,6 +112,7 @@ data class RecordsUiState(
 class RecordsViewModel(
   private val repository: WorkRecordRepository,
   private val exporter: RecordExportSink,
+  private val shareCoordinator: ShareCoordinator,
   private val backup: RecordsBackup,
   private val templateStore: ExportTemplateStore,
   private val snapshotWriter: ImportSnapshotWriter = NoImportSnapshot,
@@ -257,16 +261,27 @@ class RecordsViewModel(
     _state.update { it.copy(exporting = true, message = null) }
     viewModelScope.launch {
       val result = runCatching { withContext(ioDispatcher) { exporter.export(rows, template) } }
-      _state.update { current ->
-        current.copy(
-          exporting = false,
-          message =
-            result.fold(
-              onSuccess = { file -> "已导出 ${rows.size} 条：${file.name}（${formatSize(file.length())}）" },
-              onFailure = { error -> "导出失败：${error.javaClass.simpleName}" },
-            ),
-        )
+      _state.update { it.copy(exporting = false) }
+      val file = result.getOrNull()
+      if (file == null) {
+        val error = result.exceptionOrNull()
+        _state.update { it.copy(message = "导出失败：${error?.javaClass?.simpleName ?: "未知错误"}") }
+      } else {
+        shareExport(file) { text -> _state.update { it.copy(message = text) } }
       }
+    }
+  }
+
+  /**
+   * 导出成功后直接拉起系统分享面板（微信由用户在面板里选，不走 SDK）。
+   * 分享成功不提示；只有失败才把原因交给 [onFailure]。
+   */
+  private fun shareExport(file: File, onFailure: (String) -> Unit) {
+    val outcome =
+      runCatching { shareCoordinator.share(file, XLSX_MIME, "分享工作记录") }
+        .getOrElse { ShareOutcome(accepted = false, reason = "分享异常：${it.javaClass.simpleName}", message = "") }
+    if (!outcome.accepted) {
+      onFailure("分享失败：${outcome.reason ?: "未知原因"}（文件：${file.name}）")
     }
   }
 
@@ -478,17 +493,15 @@ class RecordsViewModel(
     _state.update { it.copy(exporting = true, actionMessage = null) }
     viewModelScope.launch {
       val result = runCatching { withContext(ioDispatcher) { exporter.export(rows, template) } }
-      _state.update { current ->
-        current.copy(
-          exporting = false,
-          actionMessage =
-            result.fold(
-              onSuccess = { file ->
-                "已导出 ${rows.size} 条：${file.name}（${formatSize(file.length())}）"
-              },
-              onFailure = { error -> "导出失败：${error.javaClass.simpleName}" },
-            ),
-        )
+      _state.update { it.copy(exporting = false) }
+      val file = result.getOrNull()
+      if (file == null) {
+        val error = result.exceptionOrNull()
+        _state.update {
+          it.copy(actionMessage = "导出失败：${error?.javaClass?.simpleName ?: "未知错误"}")
+        }
+      } else {
+        shareExport(file) { text -> _state.update { it.copy(actionMessage = text) } }
       }
     }
   }
@@ -639,15 +652,10 @@ class RecordsViewModel(
     _state.update { it.copy(locationOptions = locations) }
   }
 
-  private fun formatSize(bytes: Long): String =
-    when {
-      bytes >= 1024L * 1024L -> "${bytes / (1024L * 1024L)} MB"
-      bytes >= 1024L -> "${bytes / 1024L} KB"
-      else -> "$bytes B"
-    }
-
   companion object {
     private const val IMPORT_MESSAGE_LIMIT = 20
+    private const val XLSX_MIME =
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     fun from(context: Context): RecordsViewModel {
       val appContext = context.applicationContext
@@ -660,6 +668,7 @@ class RecordsViewModel(
             repository = repository,
             settingsStore = createRecordSettingsStore(appContext),
           ),
+        shareCoordinator = shareCoordinator(appContext),
         templateStore = createExportTemplateStore(appContext),
         snapshotWriter = FileImportSnapshotWriter(appContext.filesDir),
       )

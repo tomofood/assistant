@@ -61,7 +61,7 @@
   - PDF 分支只取**开票日期**；「出行日期优先」只在 OFD/XML 分支实现，PDF 分支不重复实现。
 - 回归样本：`app/src/androidTest/assets/regression/`（`cmap-conflict.pdf` → 582.00、`nul-between-glyphs.pdf` → 106.00），由 `tools/PdfRegressionSamples.java` 生成，首次运行时复制到设备 `files/regression/`。改金额裁决先跑 `RegressionSampleDeviceTest`。
 - 打包前强制补全：五字段（号码/日期/项目/金额/销售方）任一为 null 或空白必须逐张弹框；保存时仍缺字段**不能退出**，提示「还有字段为 null，请填写完整或选择放弃」；放弃的票不进列表也不进 ZIP。编辑只改内存，**不写回 PDF/OFD/XML**，也不改 `parsedFrom`；改过金额标 `AmountSource.MANUAL` 并打「用户手动修改」日志。
-- ZIP 命名：金额全有 → `发票-共N张-<合计>.zip`，任一为 null → `发票-共N张.zip`；N **只数 PDF**；合计按分累加后 /100、固定两位小数；**绝不写部分和**。打包约束：总大小 >512MB 拒绝、单条目 >40MB 跳过并提示、流式写入、取消/失败删 `.part`、写完探测头 `PK\x03\x04` 与尾 `PK\x05\x06`、条目名 `<stableId>/<原始文件名>`。
+- ZIP 命名：金额全有 → `发票-共N张-<合计>.zip`，任一为 null → `发票-共N张.zip`；N **只数 PDF**；合计按分累加后 /100、固定两位小数；**绝不写部分和**。打包约束：总大小 >512MB 拒绝、单条目 >40MB 跳过并提示、流式写入、取消/失败删 `.part`、写完探测头 `PK\x03\x04` 与尾 `PK\x05\x06`、条目名直接用 PDF 原始文件名（不建子目录），跨票同名第二个起加 ` (2)`、` (3)` 后缀。
 - 遇到不确定的 Android API，先用 `android docs` 查询，不要猜。
 
 ## 项目导航
@@ -224,6 +224,20 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 验证：JVM **47 套件 / 289 例**（8 @Ignore，281 执行，0 失败；删掉了 2 个模板占位用例）；真机 `MainScreenTest` 2 例、`RecordsScreenUiTest` 1 例通过；报销页实拍 34 行/合计 ¥2554.80 与重构前一致。
 - 已知问题（未改）：`ReimbursementListDeviceTest` 的 `state.first { !it.loading }` 会读到 `loading=false` 但 `visible` 尚未计算的中间态（`ReimbursementViewModel.reload` 先置 loading=false，再 `recompute()`），测试偶发/稳定报 0 行；与本次 UI 重构无关，待后续把 loading=false 与 visible 合并到同一次 update。
 - 本轮不做：AppBar 统一、设计 token、列表行/弹窗/按钮样式统一、图标替换。
+
+### 第三十三轮：release 连接修复、图标/启动页、列表列式化（2026-11-24）
+
+- **release 包 IMAP 连接失败（阻断）**：R8 把 `org.eclipse.angus.mail.imap.IMAPSSLStore` 改名为 `lb.c`，而 `jakarta.mail` 的 Provider 表按原始类名做 `Class.forName`，release 包在 `Session.getStore("imaps")` 就抛异常（错误文案只剩混淆后的 `h`）。`proguard-rules.pro` keep `jakarta.mail.**`、`jakarta.activation.**`、`org.eclipse.angus.mail.**` 并 `-dontwarn` 掉桌面 JDK / SASL / GraalVM 引用。`ImapCredentialValidator` 改为按异常类型给中文原因（DNS / 993 被屏蔽 / 超时 / TLS / 授权码），兜底用不参与混淆的 `message`。
+- **图标**：三张错位叠放的白色票卡（最上层带折角与两条镂空金额线）落在 `#00506E` 深蓝底，全部矢量；新增 `mipmap-anydpi/` 兼容 Android 11 及以下，删除 10 个 webp。
+- **启动页**：`androidx.core:core-splashscreen:1.0.1` + `Theme.App.Starting`，底色 `#F7F9FD` / 夜间 `#101416`（与 Compose background 同色），`installSplashScreen()` 在 `super.onCreate` 之前调用。
+- **列表列式化**：新增 `ui/components/DataTable.kt`（`TableColumn` / `TableHeader` / `TableDataRow`），表头与所有行共用同一个 `ScrollState`，整行一起横滑；列宽写成 `Dimens` token（日期/金额复用 88dp）。工作记录 7 列 `日期｜企业名称｜地点｜类别｜事由｜费用｜备注`，报销统计 5 列 `日期｜项目｜种类｜金额｜备注`，**备注固定放最后**。
+- **筛选卡文案**：左侧状态由「全部」改为「筛选」（有筛选仍是「筛选中」）。
+- **工作记录导出接系统分享**：导出成功后直接 `ACTION_SEND`（chooser「分享工作记录」、mime = xlsx），不再显示「已导出 N 条…」，只有分享失败才提示；`ShareCoordinator.share(file, mime, chooserTitle)` 参数化，`SystemShareLauncher` 改成 `fun interface`；FileProvider 新增 `exports/` 路径。
+- **工作记录编辑框**：日期 / 企业名称 / 地点 / 报告类别 / 事由 统一为 56dp 的 `OutlinedTextField` + 浮动标签 + 尾部箭头，只读字段走 `menuAnchor(PrimaryNotEditable)`。
+- **报销编辑框**：去掉「发票文件名」；日期/项目/金额与两个输入框统一 `bodyMedium`、12dp 行距；种类改成只读下拉 `OutlinedTextField`，与备注同 56dp、同圆角。
+- **设置**：删除「保存前会先登录 imap.qq.com:993 验证」「保存前会在 Bucket 写 1 字节探针并删除」两处辅文，成功文案改为「连接成功，配置已保存」。
+- **ZIP 结构变更**：条目不再套 `<stableId>/` 子目录，直接平铺 PDF 文件名；跨票同名第二个起写 `名字 (2).pdf`，不会互相覆盖（`InvoiceBundler.uniqueEntryName`）。
+- 测试：`ShareCoordinatorTest` 增加 chooser 标题用例；`RecordsViewModelTest` 导出用例改为断言分享被调用且无「已导出」提示；`InvoiceBundlerTest` 断言平铺与序号后缀；`SettingsViewModelTest` 文案断言同步。
 
 ### 第三十二轮：发票打包后自动导入报销统计（2026-11-23）
 

@@ -30,9 +30,12 @@ import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -54,7 +57,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.assistant.ui.components.BatchToolbar
 import com.example.assistant.ui.components.FilterCard
-import com.example.assistant.ui.components.ListHeader
+import com.example.assistant.ui.components.TableColumn
+import com.example.assistant.ui.components.TableDataRow
+import com.example.assistant.ui.components.TableHeader
 import com.example.assistant.ui.components.TotalBar
 import com.example.assistant.reimbursement.ReimbursementDateMode
 import com.example.assistant.reimbursement.ReimbursementFilter
@@ -69,7 +74,6 @@ import com.example.assistant.ui.components.AppConfirmDialog
 import com.example.assistant.ui.components.AppEditDialog
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.components.ButtonIcon
-import com.example.assistant.ui.components.RecordRow
 import com.example.assistant.ui.theme.Dimens
 import java.time.Instant
 import java.time.LocalDate
@@ -81,10 +85,21 @@ import java.time.ZoneOffset
  * 顶部可折叠筛选（日期 / 项目子串 / 种类多选），中间一行一张票（日期、项目、金额、种类、备注），
  * 底部合计。invoiceNumber 与 fileName 不显示。本轮没有编辑、批量选择、导出。
  */
+/** 报销列表的列定义：整行一起横滑，备注放最后。 */
+private val reimbursementColumns =
+  listOf(
+    TableColumn("日期", Dimens.dateColumn),
+    TableColumn("项目", Dimens.columnProject),
+    TableColumn("种类", Dimens.columnKind),
+    TableColumn("金额", Dimens.amountColumn, TextAlign.End),
+    TableColumn("备注", Dimens.columnNote),
+  )
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val tableScroll = rememberScrollState()
   var showRangePicker by remember { mutableStateOf(false) }
   var showDeleteConfirm by remember { mutableStateOf(false) }
   var showBackupDialog by remember { mutableStateOf(false) }
@@ -184,15 +199,37 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
         }
 
       else -> {
-        ListHeader(middleTitle = "项目 / 种类 · 备注", amountTitle = "金额")
+        TableHeader(
+          columns = reimbursementColumns,
+          scrollState = tableScroll,
+          leading = {
+            if (state.batchMode) Spacer(Modifier.width(Dimens.checkboxSlot + 4.dp))
+          },
+        )
         LazyColumn(modifier = Modifier.weight(1f)) {
           items(state.visible, key = { it.key }) { record ->
-            ReimbursementRow(
-              record = record,
-              batchMode = state.batchMode,
-              selected = record.key in state.selectedKeys,
+            TableDataRow(
+              columns = reimbursementColumns,
+              values =
+                listOf(
+                  dateLabel(record.date),
+                  record.project ?: "未识别",
+                  record.category,
+                  amountLabel(record.amountCents),
+                  record.note,
+                ),
+              scrollState = tableScroll,
               onClick = {
                 if (state.batchMode) viewModel.toggleSelection(record.key) else editing = record
+              },
+              leading = {
+                if (state.batchMode) {
+                  Checkbox(
+                    checked = record.key in state.selectedKeys,
+                    onCheckedChange = { viewModel.toggleSelection(record.key) },
+                  )
+                  Spacer(Modifier.width(4.dp))
+                }
               },
             )
           }
@@ -411,6 +448,7 @@ private fun Long.toUtcDate(): LocalDate =
  *
  * 保存只调用 ViewModel 的 updateEditable（DAO 里只 UPDATE category/note），其他字段不动。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReimbursementEditDialog(
   record: ReimbursementRecord,
@@ -428,30 +466,26 @@ private fun ReimbursementEditDialog(
     onDismiss = onDismiss,
     header = { Text("编辑报销信息", style = MaterialTheme.typography.titleMedium) },
   ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          ReadOnlyField("发票文件名", record.fileName)
-          ReadOnlyField("日期", dateLabel(record.date))
-          ReadOnlyField("项目", record.project ?: "未识别")
-          ReadOnlyField("金额", amountLabel(record.amountCents))
-        }
+        ReadOnlyField("日期", dateLabel(record.date))
+        ReadOnlyField("项目", record.project ?: "未识别")
+        ReadOnlyField("金额", amountLabel(record.amountCents))
 
-        Spacer(Modifier.height(Dimens.md))
-
-        Box {
-          OutlinedButton(
-            onClick = { menuExpanded = true },
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-          ) {
-            Text(
-              "种类：$category",
-              modifier = Modifier.weight(1f),
-              textAlign = TextAlign.Start,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text("▾")
-          }
-          DropdownMenu(
+        ExposedDropdownMenuBox(
+          expanded = menuExpanded,
+          onExpandedChange = { menuExpanded = it },
+        ) {
+          OutlinedTextField(
+            value = category,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("种类") },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuExpanded) },
+            modifier =
+              Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().height(56.dp),
+          )
+          ExposedDropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
           ) {
@@ -475,18 +509,14 @@ private fun ReimbursementEditDialog(
           }
         }
 
-        // 种类与备注之间固定 16dp。
-        Spacer(Modifier.height(Dimens.md))
-
         OutlinedTextField(
           value = note,
           onValueChange = { note = it },
           singleLine = true,
-          placeholder = { Text("备注") },
+          label = { Text("备注") },
+          textStyle = MaterialTheme.typography.bodyMedium,
           modifier = Modifier.fillMaxWidth().height(56.dp),
         )
-
-        Spacer(Modifier.height(Dimens.sm))
 
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -513,10 +543,13 @@ private fun ReimbursementEditDialog(
 
 @Composable
 private fun ReadOnlyField(label: String, value: String) {
-  Row(modifier = Modifier.fillMaxWidth()) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
     Text(
       label,
-      modifier = Modifier.width(88.dp),
+      modifier = Modifier.width(56.dp),
       style = MaterialTheme.typography.labelMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -548,37 +581,6 @@ private fun CustomCategoryDialog(onDismiss: () -> Unit, onConfirm: (String) -> U
 }
 
 // ------------------------------------------------------------------ 列表
-
-@Composable
-private fun ReimbursementRow(
-  record: ReimbursementRecord,
-  batchMode: Boolean,
-  selected: Boolean,
-  onClick: () -> Unit,
-) {
-  RecordRow(
-    date = dateLabel(record.date),
-    amountText = amountLabel(record.amountCents),
-    selected = selected,
-    batchMode = batchMode,
-    onToggle = onClick,
-    rowClick = onClick,
-  ) {
-    Text(
-      record.project ?: "未识别",
-      style = MaterialTheme.typography.bodyMedium,
-      maxLines = 2,
-      overflow = TextOverflow.Ellipsis,
-    )
-    Text(
-      "${record.category} · ${record.note.ifBlank { "—" }}",
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
-}
 
 // ------------------------------------------------------------------ 云备份
 

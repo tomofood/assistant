@@ -60,7 +60,7 @@ class InvoiceBundlerTest {
   }
 
   @Test
-  fun `按 stableId 隔离子目录并写原始名`() = runBlocking {
+  fun `同名文件平铺并加序号后缀`() = runBlocking {
     val invoicesRoot = root("aaa" to "发票.pdf", "bbb" to "发票.pdf")
     val archives = createTempDir()
     val bundler = InvoiceBundler(invoicesRoot, archives)
@@ -69,15 +69,19 @@ class InvoiceBundlerTest {
 
     val result = (outcome as BundleOutcome.Success).result
     assertEquals("发票-共2张-96.00.zip", result.fileName)
-    assertEquals(listOf("aaa/发票.pdf", "bbb/发票.pdf"), result.entryNames)
+    assertEquals(listOf("发票.pdf", "发票 (2).pdf"), result.entryNames)
     assertTrue(result.headerOk)
     assertTrue(result.tailOk)
     assertTrue("不能留下 .part 半成品", archives.listFiles().orEmpty().none { it.name.endsWith(".part") })
 
     ZipFile(result.file).use { zip ->
       assertEquals(2, zip.size())
-      assertTrue(zip.getEntry("aaa/发票.pdf") != null)
-      assertEquals("PDF-aaa", zip.getInputStream(zip.getEntry("aaa/发票.pdf")).bufferedReader().readText())
+      assertTrue(zip.getEntry("发票.pdf") != null)
+      assertEquals("PDF-aaa", zip.getInputStream(zip.getEntry("发票.pdf")).bufferedReader().readText())
+      assertEquals(
+        "PDF-bbb",
+        zip.getInputStream(zip.getEntry("发票 (2).pdf")).bufferedReader().readText(),
+      )
     }
   }
 
@@ -90,7 +94,7 @@ class InvoiceBundlerTest {
 
     val result = (bundler.build(listOf(invoice("aaa", "小.pdf"), invoice("bbb", "大.pdf"))) as BundleOutcome.Success).result
 
-    assertEquals(listOf("aaa/小.pdf"), result.entryNames)
+    assertEquals(listOf("小.pdf"), result.entryNames)
     assertEquals(1, result.skipped.size)
     assertTrue(result.skipped[0].contains("大.pdf"))
   }
@@ -117,7 +121,7 @@ class InvoiceBundlerTest {
     val result =
       (bundler.build(listOf(invoice("aaa", "a.pdf"), invoice("missing", "m.pdf"))) as BundleOutcome.Success).result
 
-    assertEquals(listOf("aaa/a.pdf"), result.entryNames)
+    assertEquals(listOf("a.pdf"), result.entryNames)
     assertEquals(1, result.skipped.size)
     assertTrue(result.skipped[0].contains("missing"))
   }

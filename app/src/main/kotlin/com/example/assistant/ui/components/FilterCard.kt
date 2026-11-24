@@ -47,7 +47,7 @@ fun FilterCard(
         horizontalArrangement = Arrangement.spacedBy(Dimens.xs),
       ) {
         Text(
-          if (filterActive) "筛选中" else "全部",
+          if (filterActive) "筛选中" else "筛选",
           style = MaterialTheme.typography.titleSmall,
           color =
             if (filterActive) MaterialTheme.colorScheme.primary

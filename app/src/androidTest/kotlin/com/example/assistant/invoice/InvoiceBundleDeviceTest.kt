@@ -179,7 +179,7 @@ class InvoiceBundleDeviceTest {
     session.abandoned.forEach { dropped ->
       assertFalse(
         "放弃的票不能进 ZIP：${dropped.fileName}",
-        result.entryNames.any { it.endsWith("/${dropped.fileName}") },
+        result.entryNames.any { it == dropped.fileName },
       )
       Log.i(
         TAG,

@@ -44,7 +44,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -82,8 +81,9 @@ import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.components.ButtonIcon
 import com.example.assistant.ui.components.BatchToolbar
 import com.example.assistant.ui.components.FilterCard
-import com.example.assistant.ui.components.ListHeader
-import com.example.assistant.ui.components.RecordRow
+import com.example.assistant.ui.components.TableColumn
+import com.example.assistant.ui.components.TableDataRow
+import com.example.assistant.ui.components.TableHeader
 import com.example.assistant.ui.components.TotalBar
 import com.example.assistant.ui.theme.Dimens
 import com.example.assistant.records.ExportTemplate
@@ -108,12 +108,25 @@ import kotlinx.coroutines.withContext
  * 点行打开编辑弹窗，右上角「新增」建新记录、「导出」把当前筛选结果写成 xlsx。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** 工作记录列表的列定义：整行一起横滑，备注放最后。 */
+private val recordColumns =
+  listOf(
+    TableColumn("日期", Dimens.dateColumn),
+    TableColumn("企业名称", Dimens.columnCompany),
+    TableColumn("地点", Dimens.columnLocation),
+    TableColumn("类别", Dimens.columnCategory),
+    TableColumn("事由", Dimens.columnReason),
+    TableColumn("费用", Dimens.amountColumn, TextAlign.End),
+    TableColumn("备注", Dimens.columnNoteShort),
+  )
+
 @Composable
 fun RecordsScreen(
   viewModel: RecordsViewModel,
   onOpenTemplates: () -> Unit = {},
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val tableScroll = rememberScrollState()
   var showRangePicker by remember { mutableStateOf(false) }
   var showBackupDialog by remember { mutableStateOf(false) }
   var showRestoreConfirm by remember { mutableStateOf(false) }
@@ -276,44 +289,42 @@ fun RecordsScreen(
         }
 
       else -> {
-        ListHeader(middleTitle = "企业 / 地点 · 类别 · 事由", amountTitle = "费用")
+        TableHeader(
+          columns = recordColumns,
+          scrollState = tableScroll,
+          leading = {
+            if (state.batchMode) Spacer(Modifier.width(Dimens.checkboxSlot + 4.dp))
+          },
+        )
         LazyColumn(modifier = Modifier.weight(1f)) {
           items(state.visible, key = { it.id }) { record ->
-            RecordRow(
-              date = dateLabel(record.date),
-              amountText = moneyLabel(record.feeCents.toLong()),
-              selected = record.id in state.selectedIds,
-              batchMode = state.batchMode,
-              onToggle = { viewModel.toggleSelection(record.id) },
-              rowClick = {
-                if (state.batchMode) viewModel.toggleSelection(record.id) else viewModel.openEdit(record)
-              },
-            ) {
-              Text(
-                record.company.ifBlank { "—" },
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                listOf(record.location, record.category, record.reason)
-                  .filter { it.isNotBlank() }
-                  .joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              if (record.note.isNotBlank()) {
-                Text(
+            TableDataRow(
+              columns = recordColumns,
+              values =
+                listOf(
+                  dateLabel(record.date),
+                  record.company.ifBlank { "—" },
+                  record.location.ifBlank { "—" },
+                  record.category,
+                  record.reason,
+                  moneyLabel(record.feeCents.toLong()),
                   record.note,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
+                ),
+              scrollState = tableScroll,
+              onClick = {
+                if (state.batchMode) viewModel.toggleSelection(record.id)
+                else viewModel.openEdit(record)
+              },
+              leading = {
+                if (state.batchMode) {
+                  Checkbox(
+                    checked = record.id in state.selectedIds,
+                    onCheckedChange = { viewModel.toggleSelection(record.id) },
+                  )
+                  Spacer(Modifier.width(4.dp))
+                }
+              },
+            )
           }
         }
       }
@@ -818,7 +829,11 @@ private fun RecordEditDialog(
   }
 }
 
-/** 可下拉的按钮；[onClickOverride] 用于日期这种改走日期选择器的字段。 */
+/**
+ * 只读下拉框：外形与 [AutocompleteField] 完全一致（OutlinedTextField + 浮动标签 + 尾部箭头）。
+ *
+ * [onClickOverride] 用于日期这种改走日期选择器的字段；[customEntry] 在列表末尾追加「自定义…」。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DropdownField(
@@ -830,21 +845,23 @@ private fun DropdownField(
   customEntry: (() -> Unit)? = null,
 ) {
   var expanded by remember { mutableStateOf(false) }
-  Box {
-    OutlinedButton(
-      onClick = { if (onClickOverride != null) onClickOverride() else expanded = true },
-      modifier = Modifier.fillMaxWidth().height(56.dp),
-    ) {
-      Text(
-        "$label：$value",
-        modifier = Modifier.weight(1f),
-        textAlign = TextAlign.Start,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text("▾")
-    }
-    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+  ExposedDropdownMenuBox(
+    expanded = expanded,
+    onExpandedChange = { next ->
+      if (onClickOverride != null) onClickOverride() else expanded = next
+    },
+  ) {
+    OutlinedTextField(
+      value = value,
+      onValueChange = {},
+      readOnly = true,
+      singleLine = true,
+      label = { Text(label) },
+      trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+      modifier =
+        Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().height(56.dp),
+    )
+    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
       options.forEach { option ->
         DropdownMenuItem(
           text = { Text(option) },
@@ -904,7 +921,8 @@ private fun AutocompleteField(
       label = { Text(label) },
       singleLine = true,
       trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-      modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryEditable),
+      modifier =
+        Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth().height(56.dp),
     )
     ExposedDropdownMenu(
       expanded = expanded && filtered.isNotEmpty(),

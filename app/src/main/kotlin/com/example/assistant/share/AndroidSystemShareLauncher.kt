@@ -6,13 +6,13 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.File
 
-/** 系统分享面板：ZIP 通过 FileProvider 暴露，只授予读权限。 */
+/** 系统分享面板：文件通过 FileProvider 暴露，只授予读权限。 */
 class AndroidSystemShareLauncher(
   context: Context,
 ) : SystemShareLauncher {
   private val appContext = context.applicationContext
 
-  override fun launch(file: File, mime: String): Boolean =
+  override fun launch(file: File, mime: String, chooserTitle: String): Boolean =
     runCatching {
       val uri =
         FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
@@ -23,7 +23,7 @@ class AndroidSystemShareLauncher(
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
       val chooser =
-        Intent.createChooser(send, "分享发票压缩包").apply {
+        Intent.createChooser(send, chooserTitle).apply {
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
       appContext.startActivity(chooser)

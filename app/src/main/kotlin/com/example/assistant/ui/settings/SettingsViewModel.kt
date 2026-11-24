@@ -316,7 +316,7 @@ internal class SettingsViewModel(
           ossMessageIsError = !saved,
           ossMessage =
             when {
-              saved -> "连接成功（写入探针并删除），配置已保存"
+              saved -> "连接成功，配置已保存"
               probe.isFailure -> "连接失败：${probe.exceptionOrNull()?.message ?: "未知错误"}"
               else -> "连接成功，但保存配置失败：${saveError?.javaClass?.simpleName}"
             },

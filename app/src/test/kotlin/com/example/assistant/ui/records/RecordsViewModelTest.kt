@@ -21,6 +21,7 @@ import com.example.assistant.records.RecordDateMode
 import com.example.assistant.records.RecordExportSink
 import com.example.assistant.records.RecordReason
 import com.example.assistant.records.WorkRecord
+import com.example.assistant.share.ShareCoordinator
 import java.io.File
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -168,10 +169,12 @@ class RecordsViewModelTest {
     sink: FakeSink = FakeSink(),
     backup: RecordsBackup = UnconfiguredRecordsBackup,
     snapshot: ImportSnapshotWriter = FakeSnapshot(),
+    share: (File, String, String) -> Boolean = { _, _, _ -> true },
   ) =
     RecordsViewModel(
       repository = WorkRecordRepository(dao),
       exporter = sink,
+      shareCoordinator = ShareCoordinator { file, mime, title -> share(file, mime, title) },
       backup = backup,
       templateStore = FakeTemplateStore(),
       snapshotWriter = snapshot,
@@ -309,7 +312,7 @@ class RecordsViewModelTest {
   }
 
   @Test
-  fun `导出当前筛选结果并给提示`() = runTest(dispatcher) {
+  fun `导出当前筛选结果后直接分享`() = runTest(dispatcher) {
     val dao =
       FakeDao(
         listOf(
@@ -318,7 +321,13 @@ class RecordsViewModelTest {
         )
       )
     val sink = FakeSink()
-    val vm = viewModel(dao, sink)
+    val shared = mutableListOf<File>()
+    var sharedMime: String? = null
+    val vm = viewModel(dao, sink) { file, mime, _ ->
+      shared += file
+      sharedMime = mime
+      true
+    }
     advanceUntilIdle()
 
     vm.setDateMode(RecordDateMode.THIS_YEAR)
@@ -326,7 +335,13 @@ class RecordsViewModelTest {
     advanceUntilIdle()
 
     assertEquals(1, sink.exported?.size)
-    assertTrue(vm.state.value.message!!.startsWith("已导出 1 条"))
+    assertEquals(1, shared.size)
+    assertEquals(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      sharedMime,
+    )
+    // 分享成功后不再显示「已导出 N 条」。
+    assertNull(vm.state.value.message)
   }
 
   @Test

@@ -188,7 +188,7 @@ class SettingsViewModelTest {
       RecordSettings("https://oss.example.com", "bucket", "prefix", "key-id", "secret")
     assertEquals(expected, probe.lastSettings)
     assertEquals(expected, settingsStore.settings)
-    assertEquals("连接成功（写入探针并删除），配置已保存", vm.state.value.ossMessage)
+    assertEquals("连接成功，配置已保存", vm.state.value.ossMessage)
     assertEquals("", vm.state.value.ossSecret)
     assertTrue(vm.state.value.ossSecretSaved)
   }
@@ -325,5 +325,4 @@ class SettingsViewModelTest {
     assertEquals(InvoiceScanSettings(InvoiceScanRange.Last5Days, 300), scanStore.settings)
   }
 }
-
 

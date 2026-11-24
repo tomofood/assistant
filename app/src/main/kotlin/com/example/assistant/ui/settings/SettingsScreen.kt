@@ -83,7 +83,6 @@ internal fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel) {
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        supportingText = { Text("保存前会先登录 imap.qq.com:993 验证") },
         modifier = Modifier.fillMaxWidth(),
       )
       LoadingButton(
@@ -176,7 +175,6 @@ internal fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel) {
         placeholder = {
           Text(if (state.ossSecretSaved) "已保存，留空沿用" else "必填")
         },
-        supportingText = { Text("保存前会在 Bucket 写 1 字节探针并删除") },
         modifier = Modifier.fillMaxWidth(),
       )
       LoadingButton(

@@ -15,10 +15,10 @@ data class ShareOutcome(
   val message: String,
 )
 
-/** 系统分享面板的抽象。 */
-interface SystemShareLauncher {
+/** 系统分享面板的抽象；fun interface 便于单测直接传 lambda。 */
+fun interface SystemShareLauncher {
   /** 拉起 ACTION_SEND chooser；返回是否成功。 */
-  fun launch(file: File, mime: String): Boolean
+  fun launch(file: File, mime: String, chooserTitle: String): Boolean
 }
 
 /**
@@ -26,11 +26,15 @@ interface SystemShareLauncher {
  *
  * 2026-11-22 定稿：不再接入微信 OpenSDK 通道，也不读取/配置 AppID。
  * 微信仍会出现在系统面板的应用列表里，由用户自己选择；这样不依赖 AppID 与签名登记，
- * 也不受微信文件消息 25MB 上限的约束。
+ * 也不受微信文件消息 25MB 上限的约束。发票 ZIP 与工作记录 xlsx 走同一个入口。
  */
 class ShareCoordinator(private val system: SystemShareLauncher) {
-  fun share(file: File, mime: String = "application/zip"): ShareOutcome {
-    val launched = system.launch(file, mime)
+  fun share(
+    file: File,
+    mime: String = "application/zip",
+    chooserTitle: String = "分享发票压缩包",
+  ): ShareOutcome {
+    val launched = system.launch(file, mime, chooserTitle)
     return if (launched) {
       ShareOutcome(
         accepted = true,
