@@ -24,12 +24,14 @@ object Dimens {
   val tableRowHeight = 44.dp
 
   // 列式列表的固定列宽：整行一起横向滑动，表头与数据行共用同一组数值。
-  val columnCompany = 116.dp
-  val columnLocation = 88.dp
+  // 单元格右侧留 12dp 列间距，所以列宽 = 文本需要的宽度 + 12。
+  val columnDate = 100.dp
+  val columnCompany = 156.dp
+  val columnLocation = 100.dp
   val columnCategory = 84.dp
-  val columnReason = 100.dp
+  val columnReason = 88.dp
   val columnProject = 168.dp
-  val columnKind = 104.dp
+  val columnKind = 100.dp
   val columnNote = 168.dp
   val columnNoteShort = 116.dp
 }

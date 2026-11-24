@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -88,7 +89,7 @@ import java.time.ZoneOffset
 /** 报销列表的列定义：整行一起横滑，备注放最后。 */
 private val reimbursementColumns =
   listOf(
-    TableColumn("日期", Dimens.dateColumn),
+    TableColumn("日期", Dimens.columnDate),
     TableColumn("项目", Dimens.columnProject),
     TableColumn("种类", Dimens.columnKind),
     TableColumn("金额", Dimens.amountColumn, TextAlign.End),
@@ -483,7 +484,7 @@ private fun ReimbursementEditDialog(
             textStyle = MaterialTheme.typography.bodyMedium,
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuExpanded) },
             modifier =
-              Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().height(56.dp),
+              Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().heightIn(min = 56.dp),
           )
           ExposedDropdownMenu(
             expanded = menuExpanded,
@@ -515,7 +516,7 @@ private fun ReimbursementEditDialog(
           singleLine = true,
           label = { Text("备注") },
           textStyle = MaterialTheme.typography.bodyMedium,
-          modifier = Modifier.fillMaxWidth().height(56.dp),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         )
 
         Row(

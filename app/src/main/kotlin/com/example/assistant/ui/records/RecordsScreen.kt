@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -111,7 +112,7 @@ import kotlinx.coroutines.withContext
 /** 工作记录列表的列定义：整行一起横滑，备注放最后。 */
 private val recordColumns =
   listOf(
-    TableColumn("日期", Dimens.dateColumn),
+    TableColumn("日期", Dimens.columnDate),
     TableColumn("企业名称", Dimens.columnCompany),
     TableColumn("地点", Dimens.columnLocation),
     TableColumn("类别", Dimens.columnCategory),
@@ -859,7 +860,7 @@ private fun DropdownField(
       label = { Text(label) },
       trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
       modifier =
-        Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().height(56.dp),
+        Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().heightIn(min = 56.dp),
     )
     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
       options.forEach { option ->
@@ -922,7 +923,7 @@ private fun AutocompleteField(
       singleLine = true,
       trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
       modifier =
-        Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth().height(56.dp),
+        Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth().heightIn(min = 56.dp),
     )
     ExposedDropdownMenu(
       expanded = expanded && filtered.isNotEmpty(),

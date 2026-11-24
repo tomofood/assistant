@@ -230,10 +230,11 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - **release 包 IMAP 连接失败（阻断）**：R8 把 `org.eclipse.angus.mail.imap.IMAPSSLStore` 改名为 `lb.c`，而 `jakarta.mail` 的 Provider 表按原始类名做 `Class.forName`，release 包在 `Session.getStore("imaps")` 就抛异常（错误文案只剩混淆后的 `h`）。`proguard-rules.pro` keep `jakarta.mail.**`、`jakarta.activation.**`、`org.eclipse.angus.mail.**` 并 `-dontwarn` 掉桌面 JDK / SASL / GraalVM 引用。`ImapCredentialValidator` 改为按异常类型给中文原因（DNS / 993 被屏蔽 / 超时 / TLS / 授权码），兜底用不参与混淆的 `message`。
 - **图标**：三张错位叠放的白色票卡（最上层带折角与两条镂空金额线）落在 `#00506E` 深蓝底，全部矢量；新增 `mipmap-anydpi/` 兼容 Android 11 及以下，删除 10 个 webp。
 - **启动页**：`androidx.core:core-splashscreen:1.0.1` + `Theme.App.Starting`，底色 `#F7F9FD` / 夜间 `#101416`（与 Compose background 同色），`installSplashScreen()` 在 `super.onCreate` 之前调用。
+- **列表列宽**：单元格右侧留 12dp 列间距，所以列宽 = 文本宽度 + 12；日期列 100dp（可用 88dp，正好放 `2026-11-23`），企业名称 156dp（10 字）、地点 100dp（6 字）、事由 88dp（5 字）、种类 100dp（6 字）。
 - **列表列式化**：新增 `ui/components/DataTable.kt`（`TableColumn` / `TableHeader` / `TableDataRow`），表头与所有行共用同一个 `ScrollState`，整行一起横滑；列宽写成 `Dimens` token（日期/金额复用 88dp）。工作记录 7 列 `日期｜企业名称｜地点｜类别｜事由｜费用｜备注`，报销统计 5 列 `日期｜项目｜种类｜金额｜备注`，**备注固定放最后**。
 - **筛选卡文案**：左侧状态由「全部」改为「筛选」（有筛选仍是「筛选中」）。
 - **工作记录导出接系统分享**：导出成功后直接 `ACTION_SEND`（chooser「分享工作记录」、mime = xlsx），不再显示「已导出 N 条…」，只有分享失败才提示；`ShareCoordinator.share(file, mime, chooserTitle)` 参数化，`SystemShareLauncher` 改成 `fun interface`；FileProvider 新增 `exports/` 路径。
-- **工作记录编辑框**：日期 / 企业名称 / 地点 / 报告类别 / 事由 统一为 56dp 的 `OutlinedTextField` + 浮动标签 + 尾部箭头，只读字段走 `menuAnchor(PrimaryNotEditable)`。
+- **工作记录编辑框**：日期 / 企业名称 / 地点 / 报告类别 / 事由 统一为 `OutlinedTextField` + 浮动标签 + 尾部箭头，高度 `heightIn(min = 56dp)` 随字号自适应（写死 56dp 会把中文下半截裁掉），只读字段走 `menuAnchor(PrimaryNotEditable)`。
 - **报销编辑框**：去掉「发票文件名」；日期/项目/金额与两个输入框统一 `bodyMedium`、12dp 行距；种类改成只读下拉 `OutlinedTextField`，与备注同 56dp、同圆角。
 - **设置**：删除「保存前会先登录 imap.qq.com:993 验证」「保存前会在 Bucket 写 1 字节探针并删除」两处辅文，成功文案改为「连接成功，配置已保存」。
 - **ZIP 结构变更**：条目不再套 `<stableId>/` 子目录，直接平铺 PDF 文件名；跨票同名第二个起写 `名字 (2).pdf`，不会互相覆盖（`InvoiceBundler.uniqueEntryName`）。
