@@ -2,7 +2,11 @@ package com.example.assistant.mail
 
 import jakarta.mail.AuthenticationFailedException
 import jakarta.mail.Session
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.Properties
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -42,12 +46,27 @@ class ImapCredentialValidator(
         Result.success(Unit)
       } catch (error: AuthenticationFailedException) {
         Result.failure(IllegalStateException("邮箱或授权码不正确"))
+      } catch (error: UnknownHostException) {
+        Result.failure(IllegalStateException("无法解析 $host，请检查网络"))
+      } catch (error: ConnectException) {
+        Result.failure(IllegalStateException("无法连接 $host:$port，端口可能被网络屏蔽"))
+      } catch (error: SocketTimeoutException) {
+        Result.failure(IllegalStateException("连接 $host:$port 超时，请检查网络或代理"))
+      } catch (error: SSLException) {
+        Result.failure(
+          IllegalStateException("TLS 握手失败：${error.message ?: error.javaClass.simpleName}"),
+        )
       } catch (error: Exception) {
         Result.failure(
-          IllegalStateException("连接 $host:$port 失败：${error.javaClass.simpleName}"),
+          IllegalStateException("连接 $host:$port 失败：${describe(error)}"),
         )
       }
     }
+
+  /** 混淆后 simpleName 可能只剩一个字母，优先展示不参与混淆的 message。 */
+  private fun describe(error: Exception): String =
+    error.message?.takeIf { it.isNotBlank() }
+      ?: error.javaClass.simpleName.ifBlank { error.javaClass.name }
 
   private companion object {
     const val HOST = "imap.qq.com"

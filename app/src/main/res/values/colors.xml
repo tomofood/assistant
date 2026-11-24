@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动页底色与 Compose 主题 background 完全一致，启动到首页不跳色。 -->
+    <color name="splash_background">#F7F9FD</color>
+</resources>

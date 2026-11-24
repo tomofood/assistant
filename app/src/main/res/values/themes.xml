@@ -2,4 +2,12 @@
 <resources>
 
     <style name="Theme." parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- 启动页：API 24–36 统一走 core-splashscreen，只有图标、不放文字。 -->
+    <style name="Theme.App.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="windowSplashScreenAnimationDuration">300</item>
+        <item name="postSplashScreenTheme">@style/Theme.</item>
+    </style>
 </resources>
