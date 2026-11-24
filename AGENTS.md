@@ -82,7 +82,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 49 套件 / 299 例，8 例 @Ignore，实际执行 291 例）
+# JVM 单测（全量，当前 49 套件 / 302 例，8 例 @Ignore，实际执行 294 例）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -224,6 +224,20 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 验证：JVM **47 套件 / 289 例**（8 @Ignore，281 执行，0 失败；删掉了 2 个模板占位用例）；真机 `MainScreenTest` 2 例、`RecordsScreenUiTest` 1 例通过；报销页实拍 34 行/合计 ¥2554.80 与重构前一致。
 - 已知问题（未改）：`ReimbursementListDeviceTest` 的 `state.first { !it.loading }` 会读到 `loading=false` 但 `visible` 尚未计算的中间态（`ReimbursementViewModel.reload` 先置 loading=false，再 `recompute()`），测试偶发/稳定报 0 行；与本次 UI 重构无关，待后续把 loading=false 与 visible 合并到同一次 update。
 - 本轮不做：AppBar 统一、设计 token、列表行/弹窗/按钮样式统一、图标替换。
+
+### 第三十四轮：日期选择器重做、第一行操作区、报销导出（2026-11-25）
+
+- **日期选择器重做**：删除 `ui/components/DateRangePickerDialog.kt` 与记录/报销两页各自的 `RangePickerDialog`——三份都是 `DateRangePicker` + 写死 `height(520.dp)` 塞进 `DatePickerDialog`，手机宽度下右侧月份被裁切。
+  - 新增 `ui/components/DatePickers.kt`：`AppDatePickerDialog`（大圆角卡 + 单月 `DatePicker`，隐藏 M3 自带 title/headline、关闭模式切换，头部显示标题与已选日期）与 `AppDateRangePickerDialog`（全屏 `Surface` + `safeDrawing` 内边距，单月日历 + 「开始 / 结束」两个端点，选中端点高亮；点日期写入当前端点并自动保证开始 ≤ 结束；底部摘要 + 取消 / 确定）。
+  - 替换点：设置页扫描范围、工作记录筛选、报销筛选、工作记录编辑弹窗、发票补全弹窗。日期仍按 UTC 零点与 `LocalDate` 互转，筛选「两端包含 + 截到零点」规则未变。
+- **工作记录第一行**：`AppScaffold` 新增 `leadingTitle`（`TopAppBar` 左对齐标题）；第一行左侧标题，右侧依次 `云备份`、`导入`、`导出`。
+  - 「从 Excel 导入」改名「导入」，从「⋯」菜单提到第一行直接打开文件选择器；忙碌文案「导入中…」。
+  - `导出` 从底部合计栏移到第一行（下拉仍是「导出当前筛选 / 导出模板…」）；底部只留合计与 `新增`。
+- **报销统计导出**：`ReimbursementViewModel.exportVisible()` 导出当前筛选结果（表格顺序），`exportSelected()` 复用同一私有 `export()`；写盘后直接 `ShareCoordinator.share(file, XLSX_MIME, "分享报销统计")`，失败才把原因写进 `actionMessage`。
+  - `shareCoordinator` 是可空构造参数（单测不注入则只导出不分享），`from()` 用 `shareCoordinator(appContext)` 装配。
+  - `报销统计` 第一行改为左标题 + `云备份`、`导出`；非批量模式在筛选卡上方展示 `actionMessage`，批量模式仍由 `BatchToolbar` 展示。
+- 测试：JVM **49 套件 / 302 例**（8 @Ignore，294 执行，0 失败；新增报销导出 2 例：当前筛选导出并分享、结果为空不导出不分享）。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，8,532,751 字节；release keystore 签名（`apksigner verify` 通过，CN=Assistant）。
 
 ### 第三十三轮：release 连接修复、图标/启动页、列表列式化（2026-11-24）
 

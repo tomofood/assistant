@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,12 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -50,8 +44,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,15 +60,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Create
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import com.example.assistant.ui.components.AppConfirmDialog
+import com.example.assistant.ui.components.AppDatePickerDialog
+import com.example.assistant.ui.components.AppDateRangePickerDialog
 import com.example.assistant.ui.components.AppEditDialog
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.components.ButtonIcon
@@ -95,9 +85,6 @@ import com.example.assistant.records.RecordFilter
 import com.example.assistant.records.RecordReason
 import com.example.assistant.records.RecordTotals
 import com.example.assistant.records.WorkRecord
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,8 +92,8 @@ import kotlinx.coroutines.withContext
 /**
  * 工作记录列表（README §4.10）。
  *
- * 顶部可折叠筛选（日期 / 企业 / 地点 / 类别 / 事由），一行一条记录，底部合计；
- * 点行打开编辑弹窗，右上角「新增」建新记录、「导出」把当前筛选结果写成 xlsx。
+ * 第一行左侧是标题，右侧依次「云备份 / 导入 / 导出」；下方是可折叠筛选，底部合计与「新增」。
+ * 点行打开编辑弹窗，导出会把当前筛选结果写成 xlsx 并拉起系统分享。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 /** 工作记录列表的列定义：整行一起横滑，备注放最后。 */
@@ -155,11 +142,11 @@ fun RecordsScreen(
       }
     }
 
-  var menuExpanded by remember { mutableStateOf(false) }
   var exportMenuExpanded by remember { mutableStateOf(false) }
 
   AppScaffold(
     title = "工作记录",
+    leadingTitle = true,
     actions = {
       TextButton(
         onClick = {
@@ -167,20 +154,40 @@ fun RecordsScreen(
           viewModel.refreshBackupStatus()
         },
       ) {
-        ButtonIcon(Icons.Outlined.Refresh)
         Text("云备份")
       }
+      TextButton(
+        onClick = { importLauncher.launch(OPEN_XLSX_MIME) },
+        enabled = !state.batchMode && !state.importBusy,
+      ) {
+        Text(if (state.importBusy) "导入中…" else "导入")
+      }
       Box {
-        IconButton(onClick = { menuExpanded = true }) {
-          Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+        TextButton(
+          onClick = { exportMenuExpanded = true },
+          enabled = !state.batchMode && state.visible.isNotEmpty() && !state.exporting,
+        ) {
+          Text(if (state.exporting) "导出中…" else "导出")
         }
-        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+        DropdownMenu(
+          expanded = exportMenuExpanded,
+          onDismissRequest = { exportMenuExpanded = false },
+        ) {
           DropdownMenuItem(
-            text = { Text(if (state.importBusy) "导入中…" else "从 Excel 导入") },
-            enabled = !state.batchMode && !state.importBusy,
+            text = { Text("导出当前筛选") },
+            enabled = state.visible.isNotEmpty(),
             onClick = {
-              menuExpanded = false
-              importLauncher.launch(OPEN_XLSX_MIME)
+              exportMenuExpanded = false
+              exportSelectedMode = false
+              showExportPicker = true
+              viewModel.refreshTemplates()
+            },
+          )
+          DropdownMenuItem(
+            text = { Text("导出模板…") },
+            onClick = {
+              exportMenuExpanded = false
+              onOpenTemplates()
             },
           )
         }
@@ -349,38 +356,6 @@ fun RecordsScreen(
             )
           }
         }
-        Box {
-          TextButton(
-            onClick = { exportMenuExpanded = true },
-            enabled = !state.batchMode && state.visible.isNotEmpty() && !state.exporting,
-          ) {
-            ButtonIcon(Icons.Outlined.KeyboardArrowDown)
-            Text(if (state.exporting) "导出中…" else "导出")
-          }
-          DropdownMenu(
-            expanded = exportMenuExpanded,
-            onDismissRequest = { exportMenuExpanded = false },
-          ) {
-            DropdownMenuItem(
-              text = { Text("导出当前筛选") },
-              enabled = state.visible.isNotEmpty(),
-              onClick = {
-                exportMenuExpanded = false
-                exportSelectedMode = false
-                showExportPicker = true
-                viewModel.refreshTemplates()
-              },
-            )
-            DropdownMenuItem(
-              text = { Text("导出模板…") },
-              onClick = {
-                exportMenuExpanded = false
-                onOpenTemplates()
-              },
-            )
-          }
-        }
-        Spacer(Modifier.width(Dimens.xs))
         Button(onClick = viewModel::openCreate, enabled = !state.batchMode) {
           ButtonIcon(Icons.Outlined.Add)
           Text("新增")
@@ -391,7 +366,7 @@ fun RecordsScreen(
   }
 
   if (showRangePicker) {
-    RangePickerDialog(
+    AppDateRangePickerDialog(
       initialFrom = state.filter.dateFrom,
       initialTo = state.filter.dateTo,
       onDismiss = { showRangePicker = false },
@@ -653,41 +628,6 @@ private fun GroupLabel(text: String) {
   )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RangePickerDialog(
-  initialFrom: LocalDate?,
-  initialTo: LocalDate?,
-  onDismiss: () -> Unit,
-  onConfirm: (LocalDate, LocalDate) -> Unit,
-) {
-  val pickerState =
-    rememberDateRangePickerState(
-      initialSelectedStartDateMillis = initialFrom?.toUtcMillis(),
-      initialSelectedEndDateMillis = initialTo?.toUtcMillis(),
-    )
-  DatePickerDialog(
-    onDismissRequest = onDismiss,
-    confirmButton = {
-      TextButton(
-        onClick = {
-          val start = pickerState.selectedStartDateMillis?.toUtcDate()
-          val end = pickerState.selectedEndDateMillis?.toUtcDate()
-          if (start != null && end != null) onConfirm(start, end)
-        }
-      ) { Text("确定") }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-  ) {
-    DateRangePicker(state = pickerState, modifier = Modifier.height(520.dp))
-  }
-}
-
-private fun LocalDate.toUtcMillis(): Long = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-
-private fun Long.toUtcDate(): LocalDate =
-  Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
-
 // ------------------------------------------------------------------ 批量选择
 
 // ------------------------------------------------------------------ 列表与合计
@@ -797,26 +737,14 @@ private fun RecordEditDialog(
   }
 
   if (showDatePicker) {
-    val pickerState =
-      rememberDatePickerState(
-        initialSelectedDateMillis = draft.date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-      )
-    DatePickerDialog(
-      onDismissRequest = { showDatePicker = false },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            pickerState.selectedDateMillis?.toUtcDate()?.let { date ->
-              onDraft { it.copy(date = date) }
-            }
-            showDatePicker = false
-          }
-        ) { Text("确定") }
+    AppDatePickerDialog(
+      initial = draft.date,
+      onDismiss = { showDatePicker = false },
+      onConfirm = { date ->
+        onDraft { it.copy(date = date) }
+        showDatePicker = false
       },
-      dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("取消") } },
-    ) {
-      DatePicker(state = pickerState)
-    }
+    )
   }
 
   if (showCustomReason) {

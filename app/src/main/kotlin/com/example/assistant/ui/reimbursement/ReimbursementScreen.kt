@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,8 +25,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,7 +40,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,22 +65,19 @@ import com.example.assistant.reimbursement.ReimbursementTotals
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.AccountBox
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import com.example.assistant.ui.components.AppConfirmDialog
+import com.example.assistant.ui.components.AppDateRangePickerDialog
 import com.example.assistant.ui.components.AppEditDialog
 import com.example.assistant.ui.components.AppScaffold
-import com.example.assistant.ui.components.ButtonIcon
 import com.example.assistant.ui.theme.Dimens
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * 报销统计只读列表（README §4.11）。
  *
- * 顶部可折叠筛选（日期 / 项目子串 / 种类多选），中间一行一张票（日期、项目、金额、种类、备注），
- * 底部合计。invoiceNumber 与 fileName 不显示。本轮没有编辑、批量选择、导出。
+ * 第一行左侧标题、右侧「云备份 / 导出」；下方可折叠筛选（日期 / 项目子串 / 种类多选），
+ * 中间一行一张票（日期、项目、金额、种类、备注），底部合计。invoiceNumber 与 fileName 不显示。
+ * 导出按当前筛选结果写 xlsx 并拉起系统分享；批量选择仍走 BatchToolbar。
  */
 /** 报销列表的列定义：整行一起横滑，备注放最后。 */
 private val reimbursementColumns =
@@ -109,6 +102,7 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
 
   AppScaffold(
     title = "报销统计",
+    leadingTitle = true,
     actions = {
       TextButton(
         onClick = {
@@ -116,8 +110,13 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
           viewModel.refreshBackupStatus()
         }
       ) {
-        ButtonIcon(Icons.Outlined.Refresh)
         Text("云备份")
+      }
+      TextButton(
+        onClick = viewModel::exportVisible,
+        enabled = !state.batchMode && state.visible.isNotEmpty() && !state.exporting,
+      ) {
+        Text(if (state.exporting) "导出中…" else "导出")
       }
     },
   ) { padding ->
@@ -147,6 +146,19 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
         onExport = viewModel::exportSelected,
         onDelete = { showDeleteConfirm = true },
       )
+    } else {
+      state.actionMessage?.let { message ->
+        Surface(tonalElevation = 1.dp) {
+          Text(
+            message,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.md, vertical = 6.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
     }
 
     FilterCard(
@@ -249,7 +261,7 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
   }
 
   if (showRangePicker) {
-    RangePickerDialog(
+    AppDateRangePickerDialog(
       initialFrom = state.filter.dateFrom,
       initialTo = state.filter.dateTo,
       onDismiss = { showRangePicker = false },
@@ -405,42 +417,6 @@ private fun GroupLabel(text: String) {
     color = MaterialTheme.colorScheme.onSurfaceVariant,
   )
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RangePickerDialog(
-  initialFrom: LocalDate?,
-  initialTo: LocalDate?,
-  onDismiss: () -> Unit,
-  onConfirm: (LocalDate, LocalDate) -> Unit,
-) {
-  val pickerState =
-    rememberDateRangePickerState(
-      initialSelectedStartDateMillis = initialFrom?.toUtcMillis(),
-      initialSelectedEndDateMillis = initialTo?.toUtcMillis(),
-    )
-  DatePickerDialog(
-    onDismissRequest = onDismiss,
-    confirmButton = {
-      TextButton(
-        onClick = {
-          val start = pickerState.selectedStartDateMillis?.toUtcDate()
-          val end = pickerState.selectedEndDateMillis?.toUtcDate()
-          if (start != null && end != null) onConfirm(start, end)
-        }
-      ) { Text("确定") }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-  ) {
-    DateRangePicker(state = pickerState, modifier = Modifier.height(520.dp))
-  }
-}
-
-private fun LocalDate.toUtcMillis(): Long =
-  atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-
-private fun Long.toUtcDate(): LocalDate =
-  Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
 
 // ------------------------------------------------------------------ 编辑弹窗
 

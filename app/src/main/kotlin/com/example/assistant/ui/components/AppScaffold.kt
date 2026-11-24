@@ -16,6 +16,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 fun AppScaffold(
   title: String?,
   modifier: Modifier = Modifier,
+  leadingTitle: Boolean = false,
   onBack: (() -> Unit)? = null,
   backLabel: String = "返回",
   actions: @Composable RowScope.() -> Unit = {},
@@ -45,27 +47,41 @@ fun AppScaffold(
     contentWindowInsets = contentWindowInsets,
     topBar = {
       if (title != null) {
-        CenterAlignedTopAppBar(
-          title = {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          },
-          navigationIcon = {
-            if (onBack != null) {
-              IconButton(onClick = onBack) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                  contentDescription = backLabel,
-                )
-              }
+        val colors =
+          TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+          )
+        val titleContent: @Composable () -> Unit = {
+          Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val navigationIcon: @Composable () -> Unit = {
+          if (onBack != null) {
+            IconButton(onClick = onBack) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = backLabel,
+              )
             }
-          },
-          actions = actions,
-          colors =
-            TopAppBarDefaults.topAppBarColors(
-              containerColor = MaterialTheme.colorScheme.surface,
-              titleContentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        )
+          }
+        }
+        // 标题左对齐用于「标题 + 多个操作按钮」的页面（工作记录 / 报销统计），
+        // 居中标题会被三个按钮挤成省略号。
+        if (leadingTitle) {
+          TopAppBar(
+            title = titleContent,
+            navigationIcon = navigationIcon,
+            actions = actions,
+            colors = colors,
+          )
+        } else {
+          CenterAlignedTopAppBar(
+            title = titleContent,
+            navigationIcon = navigationIcon,
+            actions = actions,
+            colors = colors,
+          )
+        }
       }
     },
     bottomBar = bottomBar,

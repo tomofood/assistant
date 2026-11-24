@@ -20,6 +20,9 @@ import com.example.assistant.reimbursement.ReimbursementExporter
 import com.example.assistant.reimbursement.ReimbursementFilter
 import com.example.assistant.reimbursement.ReimbursementRecord
 import com.example.assistant.reimbursement.ReimbursementTotals
+import com.example.assistant.share.ShareCoordinator
+import com.example.assistant.share.ShareOutcome
+import com.example.assistant.share.shareCoordinator
 import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineDispatcher
@@ -61,7 +64,7 @@ data class ReimbursementListUiState(
  * 报销列表的只读编排：Room → 内存筛选 → 列表/合计。
  *
  * 筛选条件持久化在 [ReimbursementFilterStore]；启动时读到非默认条件会自动展开筛选栏。
- * 本轮不提供编辑/批量选择/导出。
+ * 导出按当前筛选或勾选行写 xlsx 并拉起系统分享；编辑只改种类与备注。
  */
 class ReimbursementViewModel(
   private val repository: ReimbursementRepository,
@@ -69,6 +72,7 @@ class ReimbursementViewModel(
   private val categoryStore: ReimbursementCategoryStore,
   private val exporter: ReimbursementExportSink,
   private val backup: ReimbursementBackup,
+  private val shareCoordinator: ShareCoordinator? = null,
   private val today: () -> LocalDate = { LocalDate.now() },
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
@@ -237,24 +241,61 @@ class ReimbursementViewModel(
     _state.update { it.copy(selectedKeys = emptySet()) }
   }
 
+  /** 导出当前筛选结果（表格顺序）；空列表不产生文件。 */
+  fun exportVisible() {
+    export(_state.value.visible)
+  }
+
   /** 按表格顺序导出当前筛选结果里选中的行。 */
   fun exportSelected() {
-    val records = _state.value.selectedVisible
+    export(_state.value.selectedVisible)
+  }
+
+  /**
+   * 导出后直接拉起系统分享面板（与工作记录一致）。
+   *
+   * 只导出内存里的行，不重读 Room；文件写到 files/exports，分享失败只追加原因，不再静默。
+   */
+  private fun export(records: List<ReimbursementRecord>) {
     if (records.isEmpty() || _state.value.exporting) return
     _state.update { it.copy(exporting = true, actionMessage = null) }
     viewModelScope.launch {
       val result = runCatching { withContext(ioDispatcher) { exporter.export(records) } }
-      _state.update { state ->
-        state.copy(
+      val file = result.getOrNull()
+      if (file == null) {
+        val error = result.exceptionOrNull()
+        _state.update {
+          it.copy(
+            exporting = false,
+            actionMessage = "导出失败：${error?.javaClass?.simpleName ?: "未知错误"}",
+          )
+        }
+        return@launch
+      }
+      _state.update {
+        it.copy(
           exporting = false,
-          actionMessage =
-            result.fold(
-              onSuccess = { file ->
-                "已导出 ${records.size} 条：${file.name}（${formatSize(file.length())}）"
-              },
-              onFailure = { error -> "导出失败：${error.javaClass.simpleName}" },
-            ),
+          actionMessage = "已导出 ${records.size} 条：${file.name}（${formatSize(file.length())}）",
         )
+      }
+      shareExport(file)
+    }
+  }
+
+  private fun shareExport(file: File) {
+    val coordinator = shareCoordinator ?: return
+    val outcome =
+      runCatching { coordinator.share(file, XLSX_MIME, "分享报销统计") }
+        .getOrElse {
+          ShareOutcome(
+            accepted = false,
+            reason = "分享异常：${it.javaClass.simpleName}",
+            message = "",
+          )
+        }
+    if (!outcome.accepted) {
+      _state.update {
+        it.copy(actionMessage = "已导出 ${file.name}，分享失败：${outcome.reason ?: "未知原因"}")
       }
     }
   }
@@ -401,6 +442,9 @@ class ReimbursementViewModel(
   }
 
   companion object {
+    private const val XLSX_MIME =
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
     fun from(context: Context): ReimbursementViewModel {
       val appContext = context.applicationContext
       val repository = ReimbursementRepository.from(appContext)
@@ -410,6 +454,7 @@ class ReimbursementViewModel(
         categoryStore = DataStoreReimbursementCategoryStore(appContext),
         exporter = ReimbursementExporter(File(appContext.filesDir, "exports")),
         backup = ReimbursementBackupService(repository, createRecordSettingsStore(appContext)),
+        shareCoordinator = shareCoordinator(appContext),
       )
     }
   }

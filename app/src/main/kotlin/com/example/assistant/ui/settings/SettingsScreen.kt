@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.ui.components.AppScaffold
-import com.example.assistant.ui.components.DateRangePickerDialog
+import com.example.assistant.ui.components.AppDateRangePickerDialog
 import com.example.assistant.ui.components.LoadingButton
 import com.example.assistant.ui.theme.Dimens
 
@@ -189,7 +189,7 @@ internal fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel) {
 
   if (showScanRangePicker) {
     val between = state.scanRange as? InvoiceScanRange.Between
-    DateRangePickerDialog(
+    AppDateRangePickerDialog(
       initialFrom = between?.start,
       initialTo = between?.end,
       onDismiss = { showScanRangePicker = false },

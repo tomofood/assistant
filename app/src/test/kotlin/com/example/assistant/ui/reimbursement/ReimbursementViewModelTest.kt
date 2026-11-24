@@ -13,6 +13,7 @@ import com.example.assistant.reimbursement.ReimbursementDateMode
 import com.example.assistant.reimbursement.ReimbursementExportSink
 import com.example.assistant.reimbursement.ReimbursementFilter
 import com.example.assistant.reimbursement.ReimbursementRecord
+import com.example.assistant.share.ShareCoordinator
 import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -146,6 +147,7 @@ class ReimbursementViewModelTest {
   private fun viewModel(
     store: ReimbursementFilterStore,
     exporter: ReimbursementExportSink = FakeExporter(),
+    shareCoordinator: ShareCoordinator? = null,
   ) =
     ReimbursementViewModel(
       repository = repository(),
@@ -153,6 +155,7 @@ class ReimbursementViewModelTest {
       categoryStore = FakeCategoryStore(),
       exporter = exporter,
       backup = FakeBackup(),
+      shareCoordinator = shareCoordinator,
       today = { LocalDate.of(2026, 8, 1) },
       ioDispatcher = dispatcher,
     )
@@ -289,6 +292,55 @@ class ReimbursementViewModelTest {
 
     assertEquals(listOf("no:2"), exporter.exported?.map { it.key })
     assertTrue(vm.state.value.actionMessage?.startsWith("已导出 1 条") == true)
+  }
+
+  @Test
+  fun `导出当前筛选结果并拉起系统分享`() = runTest(dispatcher) {
+    val exporter = FakeExporter()
+    val shared = mutableListOf<File>()
+    val titles = mutableListOf<String>()
+    val vm =
+      viewModel(
+        FakeStore(ReimbursementFilter(categories = setOf("餐饮"))),
+        exporter,
+        ShareCoordinator { file, _, title ->
+          shared += file
+          titles += title
+          true
+        },
+      )
+    advanceUntilIdle()
+
+    vm.exportVisible()
+    advanceUntilIdle()
+
+    assertEquals(listOf("no:2"), exporter.exported?.map { it.key })
+    assertEquals(1, shared.size)
+    assertEquals(listOf("分享报销统计"), titles)
+    assertTrue(vm.state.value.actionMessage?.startsWith("已导出 1 条") == true)
+  }
+
+  @Test
+  fun `当前筛选为空时导出不生成文件也不分享`() = runTest(dispatcher) {
+    val exporter = FakeExporter()
+    var shared = 0
+    val vm =
+      viewModel(
+        FakeStore(ReimbursementFilter(projectQuery = "不存在的项目")),
+        exporter,
+        ShareCoordinator { _, _, _ ->
+          shared++
+          true
+        },
+      )
+    advanceUntilIdle()
+
+    vm.exportVisible()
+    advanceUntilIdle()
+
+    assertEquals(0, vm.state.value.visible.size)
+    assertTrue(exporter.exported == null)
+    assertEquals(0, shared)
   }
 
   @Test

@@ -9,15 +9,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,10 +30,8 @@ import com.example.assistant.invoice.AmountInput
 import com.example.assistant.invoice.AmountParse
 import com.example.assistant.invoice.InvoiceEditDraft
 import com.example.assistant.invoice.InvoicePreview
+import com.example.assistant.ui.components.AppDatePickerDialog
 import com.example.assistant.ui.components.AppEditDialog
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * 打包前的强制补全弹窗：五字段任一为空就出现，关不掉，必须保存或放弃。
@@ -193,7 +187,7 @@ internal fun InvoiceEditDialog(
   }
 
   if (showPicker) {
-    InvoiceDatePickerDialog(
+    AppDatePickerDialog(
       initial = date,
       onDismiss = { showPicker = false },
       onConfirm = {
@@ -204,32 +198,3 @@ internal fun InvoiceEditDialog(
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun InvoiceDatePickerDialog(
-  initial: LocalDate?,
-  onDismiss: () -> Unit,
-  onConfirm: (LocalDate) -> Unit,
-) {
-  val pickerState =
-    rememberDatePickerState(
-      initialSelectedDateMillis = initial?.toUtcMillis(),
-    )
-  DatePickerDialog(
-    onDismissRequest = onDismiss,
-    confirmButton = {
-      TextButton(
-        onClick = {
-          val millis = pickerState.selectedDateMillis ?: return@TextButton
-          onConfirm(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate())
-        }
-      ) { Text("确定") }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-  ) {
-    DatePicker(state = pickerState)
-  }
-}
-
-private fun LocalDate.toUtcMillis(): Long =
-  atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
