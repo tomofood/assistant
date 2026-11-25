@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -291,7 +292,8 @@ class ReimbursementViewModelTest {
     advanceUntilIdle()
 
     assertEquals(listOf("no:2"), exporter.exported?.map { it.key })
-    assertTrue(vm.state.value.actionMessage?.startsWith("已导出 1 条") == true)
+    // 导出成功后不再显示「已导出 N 条」。
+    assertNull(vm.state.value.actionMessage)
   }
 
   @Test
@@ -317,7 +319,8 @@ class ReimbursementViewModelTest {
     assertEquals(listOf("no:2"), exporter.exported?.map { it.key })
     assertEquals(1, shared.size)
     assertEquals(listOf("分享报销统计"), titles)
-    assertTrue(vm.state.value.actionMessage?.startsWith("已导出 1 条") == true)
+    // 分享成功后不再显示「已导出 N 条」。
+    assertNull(vm.state.value.actionMessage)
   }
 
   @Test

@@ -70,6 +70,7 @@ import com.example.assistant.ui.components.AppConfirmDialog
 import com.example.assistant.ui.components.AppDateRangePickerDialog
 import com.example.assistant.ui.components.AppEditDialog
 import com.example.assistant.ui.components.AppScaffold
+import com.example.assistant.ui.components.CloudBackupDialog
 import com.example.assistant.ui.theme.Dimens
 
 /**
@@ -568,48 +569,14 @@ private fun BackupDialog(
   onRestore: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("云端备份") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        when (state.backupConfigured) {
-          null -> Text("正在读取 OSS 配置…")
-          false ->
-            Text("未配置 OSS。请先在「工作记录」模块填写 Endpoint / Bucket / ID / Secret。")
-          true -> {
-            Text("本地共 ${state.records.size} 条报销记录。")
-            Text(
-              "备份写 reimbursements.json / 快照 / manifest；恢复会用云端数据替换本地全部记录，不提供回退。",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-        }
-        if (state.backupBusy) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(Dimens.xs))
-            Text("处理中…")
-          }
-        }
-        state.backupMessage?.let { message ->
-          Text(message, style = MaterialTheme.typography.bodySmall)
-        }
-        if (state.backupConfigured == true) {
-          TextButton(onClick = onRestore, enabled = !state.backupBusy) {
-            Text("从云端恢复")
-          }
-        }
-      }
-    },
-    confirmButton = {
-      if (state.backupConfigured == true) {
-        TextButton(onClick = onBackup, enabled = !state.backupBusy) { Text("立即备份") }
-      } else {
-        TextButton(onClick = onDismiss) { Text("知道了") }
-      }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+  CloudBackupDialog(
+    configured = state.backupConfigured,
+    countLine = "本地共 ${state.records.size} 条报销记录。",
+    unconfiguredText = "未配置 OSS。请先在「工作记录」模块填写 Endpoint / Bucket / ID / Secret。",
+    busy = state.backupBusy,
+    message = state.backupMessage,
+    onBackup = onBackup,
+    onRestore = onRestore,
+    onDismiss = onDismiss,
   )
 }

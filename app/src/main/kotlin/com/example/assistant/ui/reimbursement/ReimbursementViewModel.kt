@@ -272,12 +272,8 @@ class ReimbursementViewModel(
         }
         return@launch
       }
-      _state.update {
-        it.copy(
-          exporting = false,
-          actionMessage = "已导出 ${records.size} 条：${file.name}（${formatSize(file.length())}）",
-        )
-      }
+      // 分享成功不提示（与工作记录一致）；只有失败才写 actionMessage。
+      _state.update { it.copy(exporting = false, actionMessage = null) }
       shareExport(file)
     }
   }
@@ -295,7 +291,9 @@ class ReimbursementViewModel(
         }
     if (!outcome.accepted) {
       _state.update {
-        it.copy(actionMessage = "已导出 ${file.name}，分享失败：${outcome.reason ?: "未知原因"}")
+        it.copy(
+          actionMessage = "分享失败：${outcome.reason ?: "未知原因"}（文件：${file.name}）"
+        )
       }
     }
   }
@@ -398,13 +396,6 @@ class ReimbursementViewModel(
       }
     }
   }
-
-  private fun formatSize(bytes: Long): String =
-    when {
-      bytes >= 1024L * 1024L -> "${bytes / (1024L * 1024L)} MB"
-      bytes >= 1024L -> "${bytes / 1024L} KB"
-      else -> "$bytes B"
-    }
 
   private fun updateFilter(transform: (ReimbursementFilter) -> ReimbursementFilter) {
     val filter = transform(_state.value.filter)

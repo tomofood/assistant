@@ -21,19 +21,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,18 +40,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.assistant.ui.theme.Dimens
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 /**
  * 单日期选择弹窗：大圆角、与编辑弹窗同一套视觉，日历占满可用宽度。
  *
- * Material3 自带的标题/大号日期已隐藏，改由统一的头部展示「标题 + 已选日期」，
- * 避免小屏上标题、日期、月份切换挤成三行。
+ * 日历为自绘的 [AppMonthCalendar]（不用 M3 DatePicker），头部统一展示「标题 + 已选日期」。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppDatePickerDialog(
   initial: LocalDate?,
@@ -64,8 +56,7 @@ fun AppDatePickerDialog(
   onConfirm: (LocalDate) -> Unit,
   title: String = "选择日期",
 ) {
-  val pickerState = rememberDatePickerState(initialSelectedDateMillis = initial?.toUtcMillis())
-  val selected = pickerState.selectedDateMillis?.toUtcDate()
+  var selected by remember(initial) { mutableStateOf(initial) }
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -86,12 +77,10 @@ fun AppDatePickerDialog(
             subtitle = selected?.let(::formatDate) ?: "请选择日期",
             onClose = onDismiss,
           )
-          DatePicker(
-            state = pickerState,
-            title = null,
-            headline = null,
-            showModeToggle = false,
-            modifier = Modifier.fillMaxWidth(),
+          AppMonthCalendar(
+            selected = selected,
+            onSelect = { selected = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Dimens.xs),
           )
           PickerActions(
             confirmEnabled = selected != null,
@@ -110,7 +99,6 @@ fun AppDatePickerDialog(
  * 先点端点再点日历写入该端点；选择后自动保证开始 ≤ 结束，不再把两个月份并排塞进小弹窗
  * （旧实现写死 520dp、右侧月份被裁切）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppDateRangePickerDialog(
   initialFrom: LocalDate?,
@@ -161,13 +149,13 @@ fun AppDateRangePickerDialog(
               .padding(horizontal = Dimens.xs),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          key(editingStart) {
-            val pickerState =
-              rememberDatePickerState(
-                initialSelectedDateMillis = (if (editingStart) from else to)?.toUtcMillis()
-              )
-            LaunchedEffect(pickerState.selectedDateMillis) {
-              val picked = pickerState.selectedDateMillis?.toUtcDate() ?: return@LaunchedEffect
+          AppMonthCalendar(
+            selected = if (editingStart) from else to,
+            initialMonth =
+              YearMonth.from(
+                (if (editingStart) from ?: to else to ?: from) ?: LocalDate.now()
+              ),
+            onSelect = { picked ->
               if (editingStart) {
                 from = picked
                 if (to != null && picked.isAfter(to)) to = picked
@@ -175,15 +163,9 @@ fun AppDateRangePickerDialog(
                 to = picked
                 if (from != null && picked.isBefore(from)) from = picked
               }
-            }
-            DatePicker(
-              state = pickerState,
-              title = null,
-              headline = null,
-              showModeToggle = false,
-              modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp),
-            )
-          }
+            },
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp),
+          )
         }
         Surface(tonalElevation = 3.dp) {
           Row(
@@ -302,8 +284,3 @@ private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-M
 
 private fun formatDate(date: LocalDate): String = date.format(DATE_FORMAT)
 
-private fun LocalDate.toUtcMillis(): Long =
-  atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-
-private fun Long.toUtcDate(): LocalDate =
-  Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()

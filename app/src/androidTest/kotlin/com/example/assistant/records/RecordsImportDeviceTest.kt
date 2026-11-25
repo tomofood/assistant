@@ -12,6 +12,7 @@ import com.example.assistant.data.records.toRecord
 import com.example.assistant.data.records.WorkRecordRepository
 import com.example.assistant.export.XlsxCell
 import com.example.assistant.export.XlsxWriter
+import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.ui.records.RecordsViewModel
 import java.io.File
 import java.math.BigDecimal
@@ -75,6 +76,7 @@ class RecordsImportDeviceTest {
         RecordsViewModel(
           repository = WorkRecordRepository(db.workRecordDao()),
           exporter = RecordExporter(exports),
+          shareCoordinator = ShareCoordinator { _, _, _ -> true },
           backup = UnconfiguredRecordsBackup,
           templateStore = MemoryExportTemplateStore(),
           snapshotWriter = FileImportSnapshotWriter(context.filesDir),

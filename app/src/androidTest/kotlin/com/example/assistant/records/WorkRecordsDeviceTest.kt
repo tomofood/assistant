@@ -8,6 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.assistant.backup.UnconfiguredRecordsBackup
 import com.example.assistant.data.records.WorkRecordRepository
 import com.example.assistant.data.records.WorkbenchDatabase
+import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.ui.records.RecordsViewModel
 import java.io.File
 import java.time.LocalDate
@@ -70,6 +71,7 @@ class WorkRecordsDeviceTest {
         RecordsViewModel(
           repository = WorkRecordRepository(dao),
           exporter = RecordExporter(exports),
+          shareCoordinator = ShareCoordinator { _, _, _ -> true },
           backup = UnconfiguredRecordsBackup,
           templateStore = MemoryExportTemplateStore(),
           today = { today },

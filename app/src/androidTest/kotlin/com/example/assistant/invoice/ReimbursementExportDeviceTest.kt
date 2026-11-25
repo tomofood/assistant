@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -79,9 +80,10 @@ class ReimbursementExportDeviceTest {
       assertEquals(34, vm.state.value.selectedVisible.size)
 
       vm.exportSelected()
-      val done = withTimeout(30_000) { vm.state.first { it.actionMessage != null } }
+      val done = withTimeout(30_000) { vm.state.first { !it.exporting } }
       Log.i(TAG, "export message=${done.actionMessage}")
-      assertTrue(done.actionMessage?.startsWith("已导出 34 条") == true)
+      // 导出成功后不再显示「已导出 N 条」。
+      assertNull(done.actionMessage)
 
       val file =
         exportsDir.listFiles()?.firstOrNull { it.name !in before }

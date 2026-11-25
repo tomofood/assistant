@@ -225,6 +225,16 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 已知问题（未改）：`ReimbursementListDeviceTest` 的 `state.first { !it.loading }` 会读到 `loading=false` 但 `visible` 尚未计算的中间态（`ReimbursementViewModel.reload` 先置 loading=false，再 `recompute()`），测试偶发/稳定报 0 行；与本次 UI 重构无关，待后续把 loading=false 与 visible 合并到同一次 update。
 - 本轮不做：AppBar 统一、设计 token、列表行/弹窗/按钮样式统一、图标替换。
 
+### 第三十五轮：月历星期栏、报销导出提示、云备份弹窗（2026-11-25）
+
+- **星期栏全部显示「星」**：M3 1.4.0 的 `DatePicker` 星期标签取 `CalendarModel.getWeekdayNames()` 的 `NARROW_STANDALONE`，Android 中文环境给出「星期日」这类多字标签，窄屏/大字号下被裁成同一个「星」；组件没有公开参数可替换文案。
+  - 新增 `ui/components/MonthCalendar.kt`：`AppMonthCalendar` 自绘月历（`« ‹ 2026年11月 › »` 切换年/月、固定单字 `日 一 二 三 四 五 六`、6×7 网格、选中实心圆、今天描边），`monthCellDates(YearMonth, firstDayOfWeek)` 为纯函数（42 格、前后补 null，默认周日为首）。
+  - `DatePickers.kt` 的 `AppDatePickerDialog` / `AppDateRangePickerDialog` 都改用 `AppMonthCalendar`，删除 `rememberDatePickerState` 与 UTC 毫秒/日期互转；两个弹窗的头部、端点选择、取消/确定逻辑不变。
+- **报销导出不再提示条数**：`ReimbursementViewModel.export()` 成功后只清空 `actionMessage` 并拉起分享（与工作记录一致），只有分享失败才写「分享失败：原因（文件：x.xlsx）」；删除只为此服务的 `formatSize`。
+- **云备份弹窗**：新增 `ui/components/CloudBackupDialog.kt`，报销统计与工作记录共用；删除「备份写 …json / 快照 / manifest」说明，底部一行三按钮 `从云端恢复 / 关闭 / 立即备份`（未配置 OSS 时只留「关闭」），正文只保留本地条数与处理中/结果提示。
+- 测试：JVM **50 套件 / 306 例**（8 @Ignore，298 执行，0 失败）；新增 `MonthCalendarTest` 4 例；`ReimbursementViewModelTest` 两处导出断言改为 `assertNull(actionMessage)`；`ReimbursementExportDeviceTest` 改为等 `!exporting` 再校验文件。顺手补 4 个 androidTest（RecordsBatch/RecordsImport/RecordsScreenUi/WorkRecords）缺失的 `shareCoordinator` 参数——第三十三轮加参后未同步，`:app:assembleDebugAndroidTest` 一直编译失败。
+- 产物：`app/build/outputs/apk/debug/app-debug.apk`、`app/build/outputs/apk/release/app-release.apk`（8,395,851 字节）。
+
 ### 第三十四轮：日期选择器重做、第一行操作区、报销导出（2026-11-25）
 
 - **日期选择器重做**：删除 `ui/components/DateRangePickerDialog.kt` 与记录/报销两页各自的 `RangePickerDialog`——三份都是 `DateRangePicker` + 写死 `height(520.dp)` 塞进 `DatePickerDialog`，手机宽度下右侧月份被裁切。
