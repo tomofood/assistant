@@ -10,7 +10,7 @@
 
 底线：金额只用整数「分」、凭据只进加密存储、异常必须可恢复、文件只落应用私有目录。
 
-> **分工**：本文 = 为什么这么做（取舍、证据、边界）；[AGENTS.md](AGENTS.md) = 怎么继续干（硬性规则、常用命令、每轮进度）。接手或重开对话先读 AGENTS 顶部。
+> **分工**：本文 = 为什么这么做（取舍、证据、边界）；[AGENTS.md](AGENTS.md) = 怎么继续干（硬性规则、常用命令、当前架构、历史决策索引）。接手或重开对话先读 AGENTS 顶部。
 
 **导航**：只想跑起来看 §5；改代码前看 §2 结构 + §4 对应模块；构建/签名问题看 §5.2、§9。
 
@@ -93,11 +93,11 @@ tools/PdfRegressionSamples.java             # 生成金额裁决回归样本（c
 - **范围**：设置页只有「不限 / 近 5 天 / 近 7 天 / 起止日期」；N 收敛到 50–1000，默认 200。范围只筛**已取到的那 N 封**，不改变取数窗口；「不限」= 最新 N 封全收，不会逐年回看更早的归档。
 - **fail-open**：标题/日期解析失败只记日志、保留候选；筛选 bug 最多多看几封，不会静默漏票。
 - 附件类型固定 `.pdf` / `.zip` / `.ofd` / `.xml`（OFD/XML 只做元数据，不入包）；同封邮件有 PDF 又有 ZIP 时按 §4.5.1 分组，不重复计数。
-- 第二阶段**逐封** FETCH 而不是一次 FETCH 全部：QQ IMAP 大约每 60 秒关一次 folder，整段 FETCH 会静默返回 0 个附件。
+- 第二阶段按 **5 个 UID 一批** `BODY.PEEK[]`：QQ IMAP 大约每 60 秒关一次 folder，整段一次 FETCH 会静默返回 0 个附件，全部一批则一处失效整批作废。批内失败降级为逐 UID 重试（§4.2）。
 
 ### 4.2 取附件字节
 
-`FETCH` 必须在**已选中邮箱**的会话上执行（登录 ≠ SELECT）。每个 UID 前都走 `ImapSession.ensureInboxSelected()`；遇到 `FolderClosedException` 关掉会话、换新会话**重试该 UID 一次**，仍失败记 warning 继续下一封。
+`FETCH` 必须在**已选中邮箱**的会话上执行（登录 ≠ SELECT）。每个 UID 前都走 `ImapSession.ensureInboxSelected()`；遇到 `FolderClosedException` 关掉会话、换新会话**重试该 UID 一次**，仍失败记 warning 继续下一封。下载阶段每 5 个 UID 一批；批内任一 UID 取不到（`FolderClosedException` / `BatchIncompleteException` / 结构为空）就关会话，本批已完成的保留，剩余 UID 逐个重试（换新 session 再试一次）。
 
 取附件按「部件地址 → 显式 `BODY.PEEK[fetchId]` → 解析树按解码后的文件名匹配」逐个尝试，每次都用服务端声明长度校验字节数。故意不做「只有一个二进制部件就当附件」的兜底：那会在服务端没报大小时掩盖寻址错误，交付截断的 PDF。
 
@@ -112,13 +112,13 @@ tools/PdfRegressionSamples.java             # 生成金额裁决回归样本（c
 
 ### 4.4 重名与文件名
 
-「发票.pdf」重复十几次是常态。真正的身份是 **`stableId` 隔离子目录 + 每批清空 + 写原始文件名**，不靠 `(1)`、`(2)` 后缀。`FileNameSanitizer` 剥目录成分、替换非法/控制字符、折叠空白、截 96 字符（CJK 一字 3 字节）、避开 Windows 保留名。
+「发票.pdf」重复十几次是常态。磁盘上的身份是 **`stableId` 隔离子目录 + 每批清空 + 写原始文件名**；ZIP 内平铺原始文件名，只有跨票重名才加 ` (2)`、` (3)`（§4.5）。`FileNameSanitizer` 剥目录成分、替换非法/控制字符、折叠空白、截 96 字符（CJK 一字 3 字节）、避开 Windows 保留名。
 
 `stableId` / `contentHash` 统一取分享原件 PDF 的 SHA-256 前 16 位；同批哈希重复只保留一份并记 warning，不静默丢。
 
 ### 4.5 压缩包、金额与发票列表
 
-打包前先算总大小，超过 **512MB** 拒绝；`ZipOutputStream` 流式写，单条目超过 **40MB** 跳过并提示；取消/失败删 `.part`；写完探测头 `PK\x03\x04` 与尾 `PK\x05\x06` 才交出。条目名固定 `<stableId>/<原始文件名>`。
+打包前先算总大小，超过 **512MB** 拒绝；`ZipOutputStream` 流式写，单条目超过 **40MB** 跳过并提示；取消/失败删 `.part`；写完探测头 `PK\x03\x04` 与尾 `PK\x05\x06` 才交出。条目名直接用 PDF 原始文件名（不建子目录），跨票同名第二个起加 ` (2)`。
 
 #### 4.5.1 嵌套 ZIP
 
@@ -242,7 +242,7 @@ tools/PdfRegressionSamples.java             # 生成金额裁决回归样本（c
 
 #### 4.10.6 OSS 备份
 
-只用到 PUT/GET/DELETE，且**任何请求都不带查询串**；待签串 `VERB\nContent-MD5\nContent-Type\nDate\n/<bucket>/<key>`。一次备份写三份：`records.json`（固定键最新状态）、`backups/records-<时间戳>.json`（不可变历史）、`records-manifest.json`（清单超 20 份删最旧；清理失败不影响成功）。
+只用到 PUT/GET/DELETE，且**任何请求都不带查询串**；待签串与空 Content-Type 规则见 [AGENTS.md](AGENTS.md)「OSS 备份签名（V1）」。一次备份写三份：`records.json`（固定键最新状态）、`backups/records-<时间戳>.json`（不可变历史）、`records-manifest.json`（清单超 20 份删最旧；清理失败不影响成功）。
 
 - `Content-MD5` 是 body MD5 的 **base64**，不是 hex；空 Content-Type 也必须参与签名。
 - 无 body 的 GET/DELETE 必须**显式**写空 `Content-Type`：Android 的 `HttpURLConnection` 对 DELETE 仍会补 `application/x-www-form-urlencoded`，OSS 按收到的头算签名 → `403 SignatureDoesNotMatch`（回归 `OssHeaderDeviceTest`）。
@@ -331,6 +331,8 @@ apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 # 产物 app/build/outputs/apk/release/app-release.apk
 ```
 
+测试、Lint、真机 instrumentation 的命令与全部入口表见 [AGENTS.md](AGENTS.md)「常用命令」。
+
 release 开启 `isMinifyEnabled` / `isShrinkResources`，规则 `proguard-android-optimize.txt` + 项目 `proguard-rules.pro`。包是**通用 APK**（未按 ABI 拆分），arm64 / armv7 手机都能装，体积约 8.4MB。R8 首次构建在 4GB 内存机器上要半小时左右，之后有缓存会快很多；内存紧张时先关掉其他 JVM/IDE。
 
 版本号在 `app/build.gradle.kts`：`versionCode = 1`、`versionName = "1.0"`。每次对外发版**递增 versionCode**，否则同签名覆盖安装会被系统拒绝。
@@ -355,7 +357,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ### 5.6 测试
 
 ```bash
-# JVM 单测：49 个测试类 / 299 个用例（8 个 @Ignore，实际执行 291 个，0 失败）
+# JVM 单测：50 个测试类 / 306 个 @Test（3 个 @Ignore）
 ./gradlew testDebugUnitTest
 
 # 单个类 / 单个方法
@@ -368,17 +370,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ./gradlew :app:assembleDebugAndroidTest
 ```
 
-真机 instrumentation 默认 `assumeTrue` 跳过，必须带 `-e <flag> true` 才跑（华为机需亮屏解锁，否则 InstallStaging 挂起）：
-
-```bash
-MSYS_NO_PATHCONV=1 adb shell am instrument -w \
-  -e class com.example.assistant.invoice.InvoiceBundleDeviceTest \
-  -e assistant.bundle true -e limit 100 \
-  -e from 2026-06-01 -e to 2026-07-31 \
-  com.example.assistant.test/androidx.test.runner.AndroidJUnitRunner
-```
-
-主要入口：`InvoiceScannerDeviceTest`（`assistant.scan`）、`InvoiceBundleDeviceTest`（`assistant.bundle`）、`InvoicePackShareDeviceTest`（`assistant.pack.share`）、`InvoicePackCancelDeviceTest`（`assistant.pack.cancel`）、`InvoiceScanCancelDeviceTest`（`assistant.scan.cancel`）、`InvoiceScanSettingsDeviceTest`（`assistant.scan.settings`）、`RegressionSampleDeviceTest`（`assistant.regression`）、`OssHeaderDeviceTest`（`assistant.oss.headers`）、`RecordsImportDeviceTest`（`assistant.records.import`）、`RecordsBackupRealDeviceTest`（`assistant.backup.real`）。
+真机 instrumentation 默认 `assumeTrue` 跳过，必须带 `-e <flag> true` 才跑（华为机需亮屏解锁，否则 InstallStaging 挂起）；命令模板、全部入口类名与 flag 对照表见 [AGENTS.md](AGENTS.md)「常用命令」。
 
 ## 6. Android 配置
 
