@@ -898,10 +898,24 @@ private fun TemplatePickerDialog(
     onDismissRequest = onDismiss,
     title = { Text("选择导出模板") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        templates.forEach { template ->
-          TextButton(onClick = { onSelect(template) }, modifier = Modifier.fillMaxWidth()) {
-            Text("${template.name}（${template.columns.size} 列）")
+      Column(
+        modifier =
+          Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        templates.forEachIndexed { index, template ->
+          TextButton(
+            onClick = { onSelect(template) },
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = Dimens.xs),
+          ) {
+            Text(
+              "${index + 1}. ${template.name}（${template.columns.size} 列）",
+              modifier = Modifier.weight(1f),
+              textAlign = TextAlign.Start,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
       }

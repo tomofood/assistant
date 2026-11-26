@@ -28,7 +28,7 @@ import com.example.assistant.ui.theme.Dimens
 /**
  * 云备份弹窗：报销统计与工作记录共用。
  *
- * 底部三个按钮固定一行（从云端恢复 / 关闭 / 立即备份）；未配置 OSS 时只留「关闭」。
+ * 底部三个按钮固定一行（关闭 / 立即备份 / 从云端恢复）；未配置 OSS 时只留「关闭」。
  * 不展示对象键与写入方式，只显示本地条数、进行中状态与结果。
  */
 @Composable
@@ -84,15 +84,6 @@ fun CloudBackupDialog(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            if (configured == true) {
-              TextButton(
-                onClick = onRestore,
-                enabled = !busy,
-                contentPadding = PaddingValues(horizontal = Dimens.xs),
-              ) {
-                Text("从云端恢复", maxLines = 1)
-              }
-            }
             TextButton(
               onClick = onDismiss,
               contentPadding = PaddingValues(horizontal = Dimens.xs),
@@ -106,6 +97,14 @@ fun CloudBackupDialog(
                 contentPadding = PaddingValues(horizontal = Dimens.sm),
               ) {
                 Text("立即备份", maxLines = 1)
+              }
+              Spacer(Modifier.width(Dimens.xs))
+              TextButton(
+                onClick = onRestore,
+                enabled = !busy,
+                contentPadding = PaddingValues(horizontal = Dimens.xs),
+              ) {
+                Text("从云端恢复", maxLines = 1)
               }
             }
           }

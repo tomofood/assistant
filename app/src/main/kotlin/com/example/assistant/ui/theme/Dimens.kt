@@ -25,7 +25,7 @@ object Dimens {
 
   // 列式列表的固定列宽：整行一起横向滑动，表头与数据行共用同一组数值。
   // 单元格右侧留 12dp 列间距，所以列宽 = 文本需要的宽度 + 12。
-  val columnDate = 100.dp
+  val columnDate = 120.dp
   val columnCompany = 156.dp
   val columnLocation = 100.dp
   val columnCategory = 84.dp
