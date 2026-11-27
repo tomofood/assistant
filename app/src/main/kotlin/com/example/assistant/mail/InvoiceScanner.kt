@@ -189,24 +189,44 @@ class InvoiceScanner internal constructor(
         val pdf =
           runCatching { if (file.isFile) pdfTextExtractor.extract(file) else null }.getOrNull()
         val text = pdf?.text
+        val isType1 = preview.parsedFrom == null
+        val digitalInvoice =
+          preview.parsedFrom != null && preview.seller != InvoiceMetadataReader.RAILWAY_SELLER
         if (text.isNullOrBlank()) {
-          if (preview.parsedFrom == null) unresolved++
+          if (isType1) unresolved++
           Log.w(
             TAG,
             "pdf failed stableId=${preview.stableId} type=${preview.sourceType} " +
               "file=${preview.fileName} exists=${file.isFile}",
           )
-          return@map preview
+          // PDF 读不出时仍按销售方/文件名补餐饮票的项目，避免本可识别的票落到「未识别」。
+          // digitalInvoice 固定 false：数电票的既有行为（PDF 读不出就留 null）不在这里改。
+          val fallbackProject =
+            if (preview.project == null) {
+              summaryParser.resolveProject(
+                pdfText = null,
+                digitalInvoice = false,
+                seller = preview.seller,
+                fileName = preview.fileName,
+              )
+            } else {
+              null
+            }
+          return@map if (fallbackProject != null) preview.copy(project = fallbackProject) else preview
         }
 
-        val isType1 = preview.parsedFrom == null
         val summary = if (isType1) summaryParser.parse(text, pdf.variants) else null
         // 类型 1 的号码只能从文件名/PDF 拿；有 parsedFrom 的票号码来自 OFD/XML，不在这里补。
         val number = if (isType1) numberParser.parse(preview.fileName, text) else null
-        val digitalInvoice =
-          preview.parsedFrom != null && preview.seller != InvoiceMetadataReader.RAILWAY_SELLER
+        val seller = preview.seller ?: summary?.seller
         val project =
-          preview.project ?: summaryParser.resolveProject(text, digitalInvoice = digitalInvoice)
+          preview.project
+            ?: summaryParser.resolveProject(
+              pdfText = text,
+              digitalInvoice = digitalInvoice,
+              seller = seller,
+              fileName = preview.fileName,
+            )
 
         val updated =
           preview.copy(
@@ -215,7 +235,7 @@ class InvoiceScanner internal constructor(
             amountSource = summary?.amountSource ?: preview.amountSource,
             displayDate = preview.displayDate ?: summary?.displayDate,
             project = project,
-            seller = preview.seller ?: summary?.seller,
+            seller = seller,
             sellerSource =
               if (preview.seller == null && summary?.seller != null) summary.sellerSource
               else preview.sellerSource,
@@ -701,6 +721,11 @@ class InvoiceScanner internal constructor(
       throw AttachmentStructureEmptyException(uid)
     }
     val result = mutableListOf<DownloadedAttachment>()
+    val mailSubject = runCatching { message.subject }.getOrNull()
+    val mailDate =
+      runCatching { message.sentDate ?: message.receivedDate }
+        .getOrNull()
+        ?.let { Instant.ofEpochMilli(it.time).atZone(ZoneId.systemDefault()).toLocalDate() }
     previews.forEach { preview ->
       cancellation.throwIfCancelled()
       val index = parseStableId(preview.stableId)?.second
@@ -718,7 +743,12 @@ class InvoiceScanner internal constructor(
       }
 
       runCatching { downloadPart(uid, index, part, cancellation) }
-        .onSuccess { downloaded -> if (downloaded != null) result += downloaded }
+        .onSuccess { downloaded ->
+          if (downloaded != null) {
+            // reuse 分支不会重新读邮件，这里统一补上，避免二次扫描日志里邮件信息为空。
+            result += downloaded.copy(mailSubject = mailSubject, mailDate = mailDate)
+          }
+        }
         .onFailure { error ->
           Log.w(
             TAG,

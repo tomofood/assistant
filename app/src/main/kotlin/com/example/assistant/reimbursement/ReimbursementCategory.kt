@@ -1,5 +1,7 @@
 package com.example.assistant.reimbursement
 
+import com.example.assistant.invoice.CateringKeywords
+
 /**
  * 报销种类的内置三项与自动归类（README §4.11）。
  *
@@ -44,10 +46,11 @@ object ReimbursementCategory {
   /**
    * 餐饮关键词。
    *
+   * 直接引用 [CateringKeywords.KEYWORDS]：项目字段兜底与报销种类判定共用一份词表。
    * `配送` 覆盖「*生产生活服务*配送服务费」（外卖配送）；若将来出现物流配送票，
    * 由用户手动改种类，不在自动归类里再细分。
    */
-  val DINING_KEYWORDS: List<String> = listOf("餐饮", "餐费", "食品", "外卖", "配送")
+  val DINING_KEYWORDS: List<String> = CateringKeywords.KEYWORDS
 
   /** 项目名做关键词匹配；交通优先，未命中返回 [OTHER]。 */
   fun guess(project: String?): String {

@@ -44,6 +44,8 @@ class InvoiceGrouper(
     val attachmentIndex: Int,
     val fileName: String,
     val file: File,
+    val mailSubject: String? = null,
+    val mailDate: java.time.LocalDate? = null,
   )
 
   private data class InvoiceGroup(
@@ -258,6 +260,8 @@ class InvoiceGrouper(
         fileName = pdf.fileName,
         sourceType = sourceType,
         parsedFrom = parsedFrom,
+        mailSubject = pdf.mailSubject,
+        mailDate = pdf.mailDate,
       )
   }
 
@@ -296,7 +300,15 @@ class InvoiceGrouper(
               target.outputStream().use { output -> input.copyTo(output) }
             }
           }
-          files += Candidate(zip.uid, zip.attachmentIndex, rawName, target)
+          files +=
+            Candidate(
+              uid = zip.uid,
+              attachmentIndex = zip.attachmentIndex,
+              fileName = rawName,
+              file = target,
+              mailSubject = zip.mailSubject,
+              mailDate = zip.mailDate,
+            )
         }
       }
     } catch (error: Exception) {
@@ -326,7 +338,14 @@ class InvoiceGrouper(
   }
 
   private fun DownloadedAttachment.toCandidate() =
-    Candidate(uid = uid, attachmentIndex = attachmentIndex, fileName = fileName, file = file)
+    Candidate(
+      uid = uid,
+      attachmentIndex = attachmentIndex,
+      fileName = fileName,
+      file = file,
+      mailSubject = mailSubject,
+      mailDate = mailDate,
+    )
 
   private fun extension(fileName: String): String =
     fileName.substringAfterLast('.', "").lowercase()

@@ -4,4 +4,6 @@
     <files-path name="archives" path="archives/" />
     <!-- 工作记录导出的 xlsx 落在 files/exports/，导出后直接走系统分享 -->
     <files-path name="exports" path="exports/" />
+    <!-- 未识别字段日志落在 files/logs/，用户可选导出 -->
+    <files-path name="logs" path="logs/" />
 </paths>

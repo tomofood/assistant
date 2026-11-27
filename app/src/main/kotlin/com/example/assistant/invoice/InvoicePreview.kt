@@ -27,6 +27,10 @@ data class InvoicePreview(
   val parsedFrom: String? = null,
   /** 销售方来源；本轮只记 PDF 提取（类型 1）。 */
   val sellerSource: SellerSource? = null,
+  /** 所在邮件的标题；只给未识别字段日志用，不参与任何解析/裁决。 */
+  val mailSubject: String? = null,
+  /** 所在邮件的日期（sentDate 优先，退 receivedDate）；只给日志用。 */
+  val mailDate: LocalDate? = null,
 ) {
   /**
    * 报销统计身份键：

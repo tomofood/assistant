@@ -27,7 +27,7 @@ object Dimens {
   // 单元格右侧留 12dp 列间距，所以列宽 = 文本需要的宽度 + 12。
   val columnDate = 120.dp
   val columnCompany = 156.dp
-  val columnLocation = 100.dp
+  val columnLocation = 112.dp
   val columnCategory = 84.dp
   val columnReason = 88.dp
   val columnProject = 168.dp

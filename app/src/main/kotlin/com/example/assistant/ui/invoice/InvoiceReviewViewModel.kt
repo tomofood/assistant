@@ -15,9 +15,11 @@ import com.example.assistant.invoice.InvoiceBundler
 import com.example.assistant.invoice.InvoiceEditDraft
 import com.example.assistant.invoice.InvoiceEditSession
 import com.example.assistant.invoice.InvoiceEditSession.Companion.MISSING_FIELDS_MESSAGE
+import com.example.assistant.invoice.InvoiceField
 import com.example.assistant.invoice.InvoicePreview
 import com.example.assistant.invoice.InvoiceSaveOutcome
 import com.example.assistant.invoice.InvoiceScanRange
+import com.example.assistant.invoice.UnrecognizedFieldLog
 import com.example.assistant.invoice.missingFields
 import com.example.assistant.mail.ArchiveRetention
 import com.example.assistant.mail.InvoiceScanner
@@ -27,12 +29,14 @@ import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.share.ShareOutcome
 import com.example.assistant.share.shareCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 发票首页的状态机：扫描 → （打包前补全）→ 打包并分享。
@@ -78,6 +82,7 @@ class InvoiceReviewViewModel(
   private val reimbursementRepository: ReimbursementRepository,
 ) : ViewModel() {
   private val bundler = InvoiceBundler(scanner.invoicesDir, java.io.File(filesDir, "archives"))
+  private val logsDir = java.io.File(filesDir, "logs")
 
   private val _state = MutableStateFlow<ReviewUiState>(ReviewUiState.Idle)
   val state: StateFlow<ReviewUiState> = _state.asStateFlow()
@@ -101,6 +106,13 @@ class InvoiceReviewViewModel(
   /** 一次性轻提示；UI 展示后调用 [consumeMessage]。 */
   private val _message = MutableStateFlow<String?>(null)
   val message: StateFlow<String?> = _message.asStateFlow()
+
+  /** 最近一次打包流程结束时生成的未识别字段日志；null 表示本次没有可导出的日志。 */
+  private val _unrecognizedLog = MutableStateFlow<java.io.File?>(null)
+  val unrecognizedLog: StateFlow<java.io.File?> = _unrecognizedLog.asStateFlow()
+
+  /** 扫描结束时的缺失字段快照（stableId → 字段）；打包补全后就地失效，必须提前记。 */
+  private var unrecognizedAtScan: Map<String, List<InvoiceField>> = emptyMap()
 
   private var session: InvoiceEditSession? = null
   private var dialogTotal = 0
@@ -151,6 +163,8 @@ class InvoiceReviewViewModel(
 
           // 扫描期间保留上一批结果；只有扫描成功后才替换，取消/失败不丢已扫描列表。
           _message.value = null
+          _unrecognizedLog.value = null
+          unrecognizedAtScan = emptyMap()
           session = null
           currentArchive?.let { ArchiveRetention.process.keep(it) }
           currentArchive = null
@@ -189,11 +203,18 @@ class InvoiceReviewViewModel(
           val invoices = scanner.parsePdf(withMetadata)
           _scanned.value = invoices
           _selectedIds.value = emptySet()
+          unrecognizedAtScan =
+            invoices
+              .mapNotNull { invoice ->
+                invoice.missingFields().takeIf { it.isNotEmpty() }?.let { invoice.stableId to it }
+              }
+              .toMap()
 
           Log.i(
             TAG,
             "scan done invoices=${invoices.size} " +
-              "pending=${invoices.count { it.missingFields().isNotEmpty() }}",
+              "pending=${invoices.count { it.missingFields().isNotEmpty() }} " +
+              "unrecognized=${unrecognizedAtScan.size}",
           )
           _state.value = ReviewUiState.Idle
         } catch (cancelled: ReadCancelledException) {
@@ -358,12 +379,14 @@ class InvoiceReviewViewModel(
     if (leftover.isNotEmpty()) {
       Log.w(TAG, "pack 仍有 ${leftover.size} 张字段为 null：${leftover.map { it.fileName }}")
     }
-    packAndShareRows(rows, editSession.abandoned.size)
+    packAndShareRows(rows, editSession.abandoned)
   }
 
-  private fun packAndShareRows(rows: List<InvoicePreview>, abandoned: Int) {
+  private fun packAndShareRows(rows: List<InvoicePreview>, abandoned: List<InvoicePreview>) {
     if (rows.isEmpty()) {
       session = null
+      // 全部被放弃：仍要留下日志，说明这些票为什么没进 ZIP。
+      viewModelScope.launch { writeUnrecognizedLog(rows, abandoned) }
       _state.value = ReviewUiState.Idle
       _message.value = "没有可打包的发票"
       return
@@ -389,7 +412,8 @@ class InvoiceReviewViewModel(
               _state.value = ReviewUiState.Failed(outcome.reason)
             }
           }
-          Log.i(TAG, "pack done abandoned=$abandoned rows=${rows.size}")
+          Log.i(TAG, "pack done abandoned=${abandoned.size} rows=${rows.size}")
+          writeUnrecognizedLog(rows, abandoned)
         } catch (cancelled: CancellationException) {
           // cancelPack 已把状态置 Idle；这里只兜底“协程被外部取消”的情况。
           if (_state.value is ReviewUiState.Packing) {
@@ -399,11 +423,78 @@ class InvoiceReviewViewModel(
         } catch (error: Exception) {
           Log.w(TAG, "pack failed: ${error.javaClass.simpleName}: ${error.message}")
           _state.value = ReviewUiState.Failed("打包失败：${error.javaClass.simpleName}")
+          writeUnrecognizedLog(rows, abandoned)
         } finally {
           packCancellation = null
           packJob = null
         }
       }
+  }
+
+  /**
+   * 打包流程结束时写未识别字段日志（README §4.5.2）。
+   *
+   * 缺失字段用**扫描时**的快照：此刻字段已被补全，重新算会得到空列表。
+   * 处理方法：放弃 → 已放弃；本次未打包 → 未打包；仍缺 → 仍缺失；其余 → 手动补全。
+   * 写盘失败只记日志，不影响打包与分享。
+   */
+  private suspend fun writeUnrecognizedLog(
+    rows: List<InvoicePreview>,
+    abandoned: List<InvoicePreview>,
+  ) {
+    if (unrecognizedAtScan.isEmpty()) return
+    val rowIds = rows.map { it.stableId }.toSet()
+    val abandonedIds = abandoned.map { it.stableId }.toSet()
+    val current = (_scanned.value + abandoned).associateBy { it.stableId }
+    val invoices = unrecognizedAtScan.keys.mapNotNull { current[it] }
+    val entries =
+      UnrecognizedFieldLog.entries(
+        invoices = invoices,
+        missingAtScan = unrecognizedAtScan,
+      ) { invoice ->
+        when {
+          invoice.stableId in abandonedIds -> UnrecognizedFieldLog.HANDLING_ABANDONED
+          invoice.stableId !in rowIds -> UnrecognizedFieldLog.HANDLING_NOT_PACKED
+          invoice.missingFields().isNotEmpty() -> UnrecognizedFieldLog.HANDLING_STILL_MISSING
+          else -> UnrecognizedFieldLog.HANDLING_MANUAL
+        }
+      }
+    val file =
+      withContext(Dispatchers.IO) {
+        runCatching { UnrecognizedFieldLog.write(logsDir, entries) }
+          .onFailure { Log.w(TAG, "log write failed: ${it.javaClass.simpleName}: ${it.message}") }
+          .getOrNull()
+      }
+    if (file != null) {
+      _unrecognizedLog.value = file
+      Log.i(TAG, "unrecognized log entries=${entries.size} file=${file.name}")
+    }
+  }
+
+  /** 导出未识别字段日志：可选操作，文件留在私有目录也能一直不导出。 */
+  fun exportUnrecognizedLog() {
+    val file = _unrecognizedLog.value ?: return
+    viewModelScope.launch {
+      val outcome =
+        runCatching {
+            shareCoordinator.share(
+              file,
+              mime = "text/csv",
+              chooserTitle = "导出未识别字段日志",
+            )
+          }
+          .getOrElse { error ->
+            ShareOutcome(
+              accepted = false,
+              reason = "导出异常：${error.javaClass.simpleName}",
+              message = "导出异常：${error.javaClass.simpleName}",
+            )
+          }
+      _message.value =
+        if (outcome.accepted) "已导出未识别字段日志"
+        else "导出失败：${outcome.reason ?: "未知原因"}"
+      Log.i(TAG, "export log accepted=${outcome.accepted} reason=${outcome.reason} file=${file.name}")
+    }
   }
 
   /**

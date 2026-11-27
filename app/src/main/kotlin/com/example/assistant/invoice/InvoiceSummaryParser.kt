@@ -193,19 +193,31 @@ class InvoiceSummaryParser {
   }
 
   /**
-   * `project` 的两层兜底（只对**数电票**生效）：
-   * 1. OFD/XML 没有「项目名称」语义字段 → 从 PDF 明细栏取 `*分类*品名`；
-   * 2. PDF 也取不到 → 固定 `*生产生活服务*餐饮费`。
+   * `project` 的三层兜底：
+   * 1. PDF 明细栏能取到 `*分类*品名` → 直接用；
+   * 2. 数电票（有 OFD/XML 且非铁路票）取不到 → 固定 `*生产生活服务*餐饮费`；
+   * 3. 非数电票但销售方/文件名命中 [CateringKeywords]（餐饮票）→ 同样用固定兜底。
    *
-   * 同名不视为重复：报销模块可手动改备注区分。非数电票（铁路票等）不套兜底，返回 null。
+   * 第 3 层是 2026-11-27 新增：类型 1 的餐饮票没有 OFD/XML，原规则下项目恒为 null，
+   * 列表只能显示「未识别」。判定只看销售方与文件名，不看金额/日期，避免乱猜。
+   *
+   * 同名不视为重复：报销模块可手动改备注区分。铁路票等非餐饮票不套兜底，返回 null。
    *
    * @param pdfText PDF 全文；null 表示没有 PDF 文本（未提取或提取失败）。
    * @param digitalInvoice 是否数电票（有 OFD/XML 且非铁路票）。
+   * @param seller 销售方；类型 1 用 PDF 解析结果，数电票用 OFD/XML 结果。
+   * @param fileName 分享原件文件名（含扩展名）。
    */
-  fun resolveProject(pdfText: String?, digitalInvoice: Boolean): String? {
+  fun resolveProject(
+    pdfText: String?,
+    digitalInvoice: Boolean,
+    seller: String? = null,
+    fileName: String? = null,
+  ): String? {
     val item = pdfText?.let { itemNames(it).firstOrNull() }
     if (item != null) return item
-    return if (digitalInvoice) FALLBACK_PROJECT else null
+    if (digitalInvoice) return FALLBACK_PROJECT
+    return if (CateringKeywords.matches(seller, fileName)) FALLBACK_PROJECT else null
   }
 
   /**

@@ -82,6 +82,7 @@ fun MainScreen(
   val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
   val settings by viewModel.scanDefaults.collectAsStateWithLifecycle()
   val message by viewModel.message.collectAsStateWithLifecycle()
+  val unrecognizedLog by viewModel.unrecognizedLog.collectAsStateWithLifecycle()
 
   // 从设置页回到首页时重新读一次扫描默认值。
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshScanDefaults() }
@@ -107,6 +108,8 @@ fun MainScreen(
     onCancelPack = viewModel::cancelPack,
     onAdjust = onOpenSettings,
     onOpenSettings = onOpenSettings,
+    logAvailable = unrecognizedLog != null,
+    onExportLog = viewModel::exportUnrecognizedLog,
   )
 
   (state as? ReviewUiState.Editing)?.let { editing ->
@@ -139,6 +142,9 @@ internal fun InvoiceHomeScreen(
   onCancelPack: () -> Unit,
   onAdjust: () -> Unit,
   onOpenSettings: () -> Unit,
+  /** 本次打包流程结束且存在未识别字段日志时为 true。 */
+  logAvailable: Boolean = false,
+  onExportLog: () -> Unit = {},
 ) {
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(message) {
@@ -168,6 +174,11 @@ internal fun InvoiceHomeScreen(
       item { FilterCard(settings = settings, onAdjust = onAdjust) }
       item { Spacer(Modifier.height(Dimens.xs)) }
       item { ScanCard(state = state, onScan = onScan, onCancelScan = onCancelScan, onCancelPack = onCancelPack) }
+      if (logAvailable) {
+        item {
+          TextButton(onClick = onExportLog) { Text("导出未识别字段日志") }
+        }
+      }
       item { Spacer(Modifier.height(Dimens.xs)) }
       item {
         ListHeaderSection(

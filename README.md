@@ -123,6 +123,32 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 
 回归样本在 `app/src/androidTest/assets/regression/`：`cmap-conflict.pdf` → **582.00**、`nul-between-glyphs.pdf` → **106.00**。改金额裁决先跑 `RegressionSampleDeviceTest`。
 
+### 4.5.1 项目字段兜底
+
+三层，越靠前越优先：
+
+1. PDF 明细栏能取到 `*分类*品名` → 直接用；
+2. 数电票（有 OFD/XML 且非铁路票）取不到 → `*生产生活服务*餐饮费`；
+3. **非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送）→ 同样用该固定值，否则保持 `null`。
+
+第 3 层是给类型 1 餐饮票准备的：这类票没有 OFD/XML，原规则下项目恒为 null，列表只能显示「未识别」。判定只看销售方与文件名，不看金额/日期，避免乱猜；PDF 读不出时也会走这一层。
+
+`CateringKeywords` 是唯一词表，报销统计的 `ReimbursementCategory.DINING_KEYWORDS` 直接引用它，所以兜底写进 `project` 后，报销种类必然判成「餐饮」。同名不视为重复，报销模块可手动改备注区分。
+
+### 4.5.2 未识别字段日志
+
+扫描结束后不写任何中间文件；**打包流程结束时**才生成 `files/logs/未识别字段-YYYYMMDD-HHmmss.csv`，只保留最近 10 份。列固定为：
+
+```
+文件名,邮件标题,邮件日期,未识别字段,处理方法
+```
+
+- 「未识别字段」取**扫描结束时**的缺失快照（打包后字段已被补全，不能再算）。
+- 「处理方法」四选一：`手动补全` / `已放弃` / `仍缺失` / `未打包`。
+- 编码 UTF-8 + BOM、CRLF、RFC 4180 转义，Excel 双击可直接打开。
+- 导出是可选的：首页「收取发票」卡片下方出现「导出未识别字段日志」按钮，点它才走系统分享（`text/csv`）；不点也一直留在私有目录。
+- 邮件标题/日期来自 `InvoicePreview.mailSubject` / `mailDate`，在 `downloadAttachments` 阶段回填（reuse 分支也要补），只给日志用，不参与解析。
+
 ### 4.6 列表、补全与取消
 
 状态机：`Idle / Scanning / Editing / Packing / Failed`。列表与勾选常驻：扫描成功后才替换列表；扫描取消/失败、补全中取消都保留已扫描结果。
@@ -137,7 +163,7 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 
 ### 4.8 存储、权限与分享
 
-全部在应用私有目录（`filesDir` 及其子目录），不写公共存储。`file_paths.xml` 只映射 `files/archives/` 与 `exports/`，**不写 `<root-path>`**。
+全部在应用私有目录（`filesDir` 及其子目录），不写公共存储。`file_paths.xml` 只映射 `files/archives/`、`exports/` 与 `logs/`，**不写 `<root-path>`**。
 
 `allowBackup="false"`：默认备份会把 Tink 密文还原到没有对应 Keystore 主密钥的设备，读取直接 `InvalidKeyException`。明文只在 `src/debug` 对回环地址放开，供 OSS 头回归测试。
 
@@ -164,6 +190,8 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 | 备注 | 文本 | 多行 | 空 | — |
 
 内置七字段不可增删改；自定义字段已取消，`extras` 只为兼容旧备份/旧库保留。独立库 `workbench.db`（不动 `assistant.db`），排序 `(date IS NULL), date DESC, id DESC`，编辑 `@Update` 整行写回。编辑用 `AppEditDialog` 弹窗（不做就地编辑），企业/地点共用一个 Autocomplete，地点把当前企业的历史置顶并加「该企业」徽章。
+
+列表是列式横滑表，列宽在 `Dimens` 统一定义。地点列 `columnLocation = 112.dp`（去掉 12dp 列间距后可用 100dp），按 `bodyMedium` 14sp + 0.25sp letterSpacing 计算，6 个汉字约 85.5dp，留约 14dp 余量；100dp 时只剩 2.5dp，字体放大或不同 ROM 就会截断。
 
 - **日期陷阱**：「上月」在 1 月归一到上一年 12 月；区间两端包含、比较前截到零点；不存在的日期（如 `2026-02-30`）必须拒绝入表，不能被 `java.time` 顺延；无日期的行只在「全部」出现。
 - **导出**：`.xlsx` 就是装固定 XML 的 ZIP，`XlsxWriter` 直接拼。日期写序列号 + number format，金额写数值保留完整精度，文本用 `inlineStr` 并转义；`cellXfs` 按本工作簿现算；`fills` 至少两项、索引 0 必须存在，否则 Excel 判损坏；列宽自适应（汉字 2 宽，夹 [8,55]），否则中文日期显示成 `###`。
@@ -275,7 +303,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 - **登录失败** `NO [AUTHENTICATIONFAILED]`：授权码错/失效，或网页版没开 IMAP；不是 QQ 密码。
 - **扫描结果远少于网页版**：QQ「收取选项」不是「收取全部的邮件」；或 N 太小、日期范围太窄。看日志 `phase1 total=… candidates=…`。
 - **某封邮件附件为 0**：多为 folder 被服务端关闭；看 `FolderClosedException` warning，重扫一次通常恢复。
-- **金额/项目显示「未识别」**：该票没有可读的大写金额或字段格式特殊；打包前补全即可，不要改解析规则硬猜。
+- **金额/项目显示「未识别」**：该票没有可读的大写金额或字段格式特殊；餐饮票会按销售方/文件名兜底项目，仍为「未识别」时打包前补全即可，不要改解析规则硬猜。打包结束后看 `files/logs/未识别字段-*.csv` 可定位具体是哪张、缺什么。
 - **打包按钮没反应/列表为空**：勾选集为空表示「全部」；扫描结果为 0 先查筛选条件与 N。
 - **安装被拒**：`INSTALL_FAILED_UPDATE_INCOMPATIBLE` = 签名不同，先卸载；`versionCode` 没递增也会拒。
 - **装完闪退**：确认 Android ≥ 7.0；看 `adb logcat -s AndroidRuntime`，R8 相关问题优先查 `proguard-rules.pro`。

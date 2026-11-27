@@ -112,6 +112,49 @@ class InvoiceSummaryParserTest {
     assertNull(parser.resolveProject(null, digitalInvoice = false))
   }
 
+  @Test
+  fun `非数电餐饮票按销售方或文件名兜底`() {
+    // 类型 1 餐饮票：没有 OFD/XML，销售方含「餐饮」
+    assertEquals(
+      InvoiceSummaryParser.FALLBACK_PROJECT,
+      parser.resolveProject(
+        "电子发票（普通发票） 价税合计（小写）¥48.00",
+        digitalInvoice = false,
+        seller = "南昌某某餐饮管理有限公司",
+        fileName = "invoice.pdf",
+      ),
+    )
+    // 销售方读不出，文件名含「餐饮」
+    assertEquals(
+      InvoiceSummaryParser.FALLBACK_PROJECT,
+      parser.resolveProject(null, digitalInvoice = false, fileName = "餐饮发票-20261120.pdf"),
+    )
+    // PDF 明细栏能取到时优先明细，不套固定兜底
+    assertEquals(
+      "*方便食品*红烧肉虾仁套餐(南昌西热链)",
+      parser.resolveProject(CATERING_3, digitalInvoice = false, seller = "某某餐饮公司"),
+    )
+    // 非餐饮票不猜
+    assertNull(
+      parser.resolveProject(
+        null,
+        digitalInvoice = false,
+        seller = "某某科技有限公司",
+        fileName = "a.pdf",
+      ),
+    )
+  }
+
+  @Test
+  fun `餐饮关键词与报销种类共用一份词表`() {
+    assertEquals(
+      com.example.assistant.reimbursement.ReimbursementCategory.DINING_KEYWORDS,
+      CateringKeywords.KEYWORDS,
+    )
+    assertTrue(CateringKeywords.matches(null, "  ", "XX食品有限公司"))
+    assertFalse(CateringKeywords.matches(null, "XX科技有限公司"))
+  }
+
   // ---------------------------------------------------------------- 阶段二：三层裁决
 
   @Test

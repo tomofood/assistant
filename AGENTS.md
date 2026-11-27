@@ -49,7 +49,8 @@
 - 发票管理模块的金额裁决（三层裁决、CMap 印证）不要“优化”逻辑，先跑回归样本。
 - 改分组规则先改 `InvoiceGrouperTest`（14 例）并跑通；规则以本文件为准，代码与文档不一致时先停下确认，不许自行扩类型。
 - OFD/XML 字段只经 `InvoiceMetadataReader` 读。`amountCents`：有 `parsedFrom` 的票只从 OFD/XML 取；类型 1 的票从 PDF 取，按大写为主、数字印证裁决；PDF 也取不到则 null，不猜。
-- `project` 兜底：数电票 OFD/XML 无「项目名称」语义字段时，从 PDF 明细栏取 `*分类*品名`；PDF 也取不到时，用 `*生产生活服务*餐饮费` 兜底。同名不视为重复，报销模块可手动改备注区分。
+- `project` 兜底（三层）：PDF 明细栏取 `*分类*品名` 优先；数电票 OFD/XML 无「项目名称」语义字段且 PDF 取不到时，用 `*生产生活服务*餐饮费`；**非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送），同样用该固定值兜底，否则保持 null。`CateringKeywords` 是唯一词表，`ReimbursementCategory.DINING_KEYWORDS` 直接引用它。同名不视为重复，报销模块可手动改备注区分。
+- 未识别字段日志：只在**打包流程结束时**写 `files/logs/未识别字段-YYYYMMDD-HHmmss.csv`（UTF-8 BOM + CRLF + RFC 4180 转义），保留最近 10 份；扫描后不写中间态。列固定为 `文件名,邮件标题,邮件日期,未识别字段,处理方法`，处理方法是「手动补全 / 已放弃 / 仍缺失 / 未打包」之一。缺失字段必须用**扫描结束时**的快照（打包后已被补全），不要事后重算。邮件标题/日期来自 `InvoicePreview.mailSubject` / `mailDate`，只在 `downloadAttachments` 回填（reuse 分支也要 copy 回填）。导出是可选操作，走 `ShareCoordinator`（`text/csv`），不导出也保留在私有目录。
 - PDF 文本只经 `PdfTextExtractor` 提取；提取层不做归一化（NUL、全角、`¥` 原样保留），归一化与金额裁决只在 `InvoiceSummaryParser`。
 - `invoiceNumber`：有 `parsedFrom` 的票只从 OFD/XML 取；类型 1 走 `InvoiceNumberParser`，优先级为**文件名 20 位数字 → PDF 全文唯一的 20 位数字 → null**。多个不同 20 位数字一律不猜（文件名多个就退到 PDF，PDF 也多个就留 null 并写 warning）。只认**连续** 20 位数字，不把被空格/NUL 分开的数字拼起来。
 - 「CMap 读数」只能来自 `PdfTextExtractor` 的 `PdfText.variants`（按字体分组）；不要在 parser 里另开 PDF 解析。
@@ -80,7 +81,7 @@
 | `ui/main`, `ui/invoice`, `ui/reimbursement`, `ui/records`, `ui/settings` | Compose 页面 + ViewModel；**无 DI 框架**，ViewModel 用 `from(context)` 手工装配 |
 | `ui/components` | 共享组件：`AppScaffold` / `FilterCard` / `BatchToolbar` / `ListHeader` / `RecordRow` / `DataTable` / `TotalBar` / `AppDialogs` / `DatePickers` / `MonthCalendar` / `CloudBackupDialog` / `ButtonIcon` |
 | `mail/` | `InvoiceScanner` 编排：IMAP 连接、取邮件、下载、调用各解析器、临时文件生命周期 |
-| `invoice/` | 纯 Kotlin 领域层（可 JVM 直测）：分组、元数据、PDF 文本、金额/号码裁决、补全、打包 |
+| `invoice/` | 纯 Kotlin 领域层（可 JVM 直测）：分组、元数据、PDF 文本、金额/号码裁决、补全、打包、餐饮词表、未识别字段日志 |
 | `reimbursement/` | 报销领域层（纯 Kotlin）：记录模型、种类关键词、按 key 去重导入、导出 |
 | `records/` | 工作记录领域层（纯 Kotlin）：记录模型、筛选/合计、候选、导入、导出与模板 |
 | `export/` | 通用 OOXML（`.xlsx`）写入器 |
@@ -143,7 +144,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 50 个测试类 / 306 个 @Test / 3 个 @Ignore）
+# JVM 单测（全量，当前 51 个测试类 / 313 个 @Test / 3 个 @Ignore）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -250,3 +251,4 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | 三十三 | 2026-11-24 | R8 keep Jakarta/Angus Mail（release IMAP 修复）、图标/启动页、`DataTable` 列式化、ZIP 平铺 |
 | 三十四 | 2026-11-25 | 日期选择器重做（`AppDatePickerDialog` / `AppDateRangePickerDialog`）、记录第一行操作区、报销导出 |
 | 三十五 | 2026-11-25 | `AppMonthCalendar`（M3 星期栏在多字标签下裁成「星」）、导出不再提示条数、`CloudBackupDialog` |
+| 三十六 | 2026-11-27 | 餐饮票项目兜底（`CateringKeywords` 与报销种类共用词表）、未识别字段 CSV 日志 + 可选导出、地点列 100→112dp |
