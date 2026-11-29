@@ -1,7 +1,9 @@
 package com.example.assistant.ui.invoice
 
 import android.content.Context
+import android.content.Intent
 import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.assistant.data.reimbursement.ReimbursementRepository
@@ -64,6 +66,18 @@ sealed interface ReviewUiState {
 }
 
 /**
+ * 未识别字段日志已自动保存的提示。
+ *
+ * @property invoiceCount 本次有未识别字段的发票数（不是字段数）。
+ * @property fieldCount 这些发票在扫描时缺失的字段总数。
+ */
+data class UnrecognizedLogPrompt(
+  val file: java.io.File,
+  val invoiceCount: Int,
+  val fieldCount: Int,
+)
+
+/**
  * 发票首页的编排：扫描、打包前强制补全、打包并分享。
  *
  * 只做流程与状态，不含 UI；编辑规则、文件名、ZIP 写法分别在 [InvoiceEditSession] 与 [InvoiceBundler]。
@@ -80,6 +94,7 @@ class InvoiceReviewViewModel(
   private val shareCoordinator: ShareCoordinator,
   private val scanSettingsStore: InvoiceScanSettingsStore,
   private val reimbursementRepository: ReimbursementRepository,
+  private val appContext: Context? = null,
 ) : ViewModel() {
   private val bundler = InvoiceBundler(scanner.invoicesDir, java.io.File(filesDir, "archives"))
   private val logsDir = java.io.File(filesDir, "logs")
@@ -110,6 +125,10 @@ class InvoiceReviewViewModel(
   /** 最近一次打包流程结束时生成的未识别字段日志；null 表示本次没有可导出的日志。 */
   private val _unrecognizedLog = MutableStateFlow<java.io.File?>(null)
   val unrecognizedLog: StateFlow<java.io.File?> = _unrecognizedLog.asStateFlow()
+
+  /** 日志写成功后的「去看一眼」提示；UI 展示后调用 [consumeLogPrompt]。 */
+  private val _logPrompt = MutableStateFlow<UnrecognizedLogPrompt?>(null)
+  val logPrompt: StateFlow<UnrecognizedLogPrompt?> = _logPrompt.asStateFlow()
 
   /** 扫描结束时的缺失字段快照（stableId → 字段）；打包补全后就地失效，必须提前记。 */
   private var unrecognizedAtScan: Map<String, List<InvoiceField>> = emptyMap()
@@ -467,8 +486,51 @@ class InvoiceReviewViewModel(
       }
     if (file != null) {
       _unrecognizedLog.value = file
+      _logPrompt.value =
+        UnrecognizedLogPrompt(
+          file = file,
+          invoiceCount = entries.size,
+          fieldCount = entries.sumOf { it.fields.size },
+        )
       Log.i(TAG, "unrecognized log entries=${entries.size} file=${file.name}")
     }
+  }
+
+  /** UI 已展示日志提示。 */
+  fun consumeLogPrompt() {
+    _logPrompt.value = null
+  }
+
+  /**
+   * 打开未识别字段日志：FileProvider + ACTION_VIEW（`text/csv`）。
+   *
+   * 设备上没有 CSV 查看器时退化为系统分享面板，保证用户总能看到文件；
+   * 两条路径都失败只记日志，不弹异常。
+   */
+  fun openUnrecognizedLog() {
+    val file = _unrecognizedLog.value ?: return
+    val context = appContext
+    if (context == null) {
+      exportUnrecognizedLog()
+      return
+    }
+    val opened =
+      runCatching {
+          val uri =
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+          context.startActivity(
+            Intent(Intent.ACTION_VIEW).apply {
+              setDataAndType(uri, "text/csv")
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+          )
+          true
+        }
+        .onFailure { error ->
+          Log.w(TAG, "open log failed: ${error.javaClass.simpleName}: ${error.message}")
+        }
+        .getOrDefault(false)
+    if (!opened) exportUnrecognizedLog()
   }
 
   /** 导出未识别字段日志：可选操作，文件留在私有目录也能一直不导出。 */
@@ -566,6 +628,7 @@ class InvoiceReviewViewModel(
         shareCoordinator = shareCoordinator(context),
         scanSettingsStore = createInvoiceScanSettingsStore(context.applicationContext),
         reimbursementRepository = ReimbursementRepository.from(context.applicationContext),
+        appContext = context.applicationContext,
       )
   }
 }

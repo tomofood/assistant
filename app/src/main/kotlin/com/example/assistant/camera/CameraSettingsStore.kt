@@ -1,0 +1,85 @@
+package com.example.assistant.camera
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import java.time.LocalDate
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/**
+ * 现场拍照的水印配置：DataStore Preferences 文件 `camera_settings`。
+ *
+ * 与发票扫描设置同一套做法：字符串键 + 枚举名，读到未知值就逐项回退默认值，
+ * 不因为存储损坏让拍照页打不开。
+ */
+class CameraSettingsStore(
+  private val dataStore: DataStore<Preferences>,
+) {
+  val settings: Flow<WatermarkSettings> = dataStore.data.map { preferences -> preferences.toSettings() }
+
+  suspend fun save(settings: WatermarkSettings) {
+    dataStore.edit { preferences ->
+      preferences[SHOW_TITLE] = settings.showTitle
+      preferences[TITLE] = settings.title
+      preferences[SHOW_DATE] = settings.showDate
+      preferences[DATE_MODE] = settings.dateMode.name
+      preferences[FIXED_DATE] = settings.fixedDate?.toString().orEmpty()
+      preferences[DATE_FORMAT] = settings.dateFormat.name
+      preferences[SHOW_LOCATION] = settings.showLocation
+      preferences[LOCATION] = settings.location
+      preferences[SHOW_COORDINATES] = settings.showCoordinates
+      preferences[POSITION] = settings.position.name
+      preferences[FONT_SIZE] = settings.fontSize.name
+      preferences[COLOR] = settings.color.name
+      preferences[BACKDROP] = settings.backdrop.name
+    }
+  }
+
+  private fun Preferences.toSettings(): WatermarkSettings {
+    val defaults = WatermarkSettings()
+    return WatermarkSettings(
+      showTitle = this[SHOW_TITLE] ?: defaults.showTitle,
+      title = this[TITLE] ?: defaults.title,
+      showDate = this[SHOW_DATE] ?: defaults.showDate,
+      dateMode = enumOf(this[DATE_MODE], defaults.dateMode),
+      fixedDate = this[FIXED_DATE]?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+      dateFormat = enumOf(this[DATE_FORMAT], defaults.dateFormat),
+      showLocation = this[SHOW_LOCATION] ?: defaults.showLocation,
+      location = this[LOCATION] ?: defaults.location,
+      showCoordinates = this[SHOW_COORDINATES] ?: defaults.showCoordinates,
+      position = enumOf(this[POSITION], defaults.position),
+      fontSize = enumOf(this[FONT_SIZE], defaults.fontSize),
+      color = enumOf(this[COLOR], defaults.color),
+      backdrop = enumOf(this[BACKDROP], defaults.backdrop),
+    )
+  }
+
+  private inline fun <reified T : Enum<T>> enumOf(raw: String?, fallback: T): T =
+    enumValues<T>().firstOrNull { it.name == raw } ?: fallback
+
+  private companion object {
+    val SHOW_TITLE = booleanPreferencesKey("watermark_show_title")
+    val TITLE = stringPreferencesKey("watermark_title")
+    val SHOW_DATE = booleanPreferencesKey("watermark_show_date")
+    val DATE_MODE = stringPreferencesKey("watermark_date_mode")
+    val FIXED_DATE = stringPreferencesKey("watermark_fixed_date")
+    val DATE_FORMAT = stringPreferencesKey("watermark_date_format")
+    val SHOW_LOCATION = booleanPreferencesKey("watermark_show_location")
+    val LOCATION = stringPreferencesKey("watermark_location")
+    val SHOW_COORDINATES = booleanPreferencesKey("watermark_show_coordinates")
+    val POSITION = stringPreferencesKey("watermark_position")
+    val FONT_SIZE = stringPreferencesKey("watermark_font_size")
+    val COLOR = stringPreferencesKey("watermark_color")
+    val BACKDROP = stringPreferencesKey("watermark_backdrop")
+  }
+}
+
+private val Context.cameraDataStore by preferencesDataStore(name = "camera_settings")
+
+fun createCameraSettingsStore(context: Context): CameraSettingsStore =
+  CameraSettingsStore(context.applicationContext.cameraDataStore)

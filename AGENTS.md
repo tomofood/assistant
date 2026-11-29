@@ -48,11 +48,12 @@
 - 改金额解析、日期筛选、Excel 导出、OSS 签名逻辑前，必须先让对应测试通过。
 - 发票管理模块的金额裁决（三层裁决、CMap 印证）不要“优化”逻辑，先跑回归样本。
 - 改分组规则先改 `InvoiceGrouperTest`（14 例）并跑通；规则以本文件为准，代码与文档不一致时先停下确认，不许自行扩类型。
-- OFD/XML 字段只经 `InvoiceMetadataReader` 读。`amountCents`：有 `parsedFrom` 的票只从 OFD/XML 取；类型 1 的票从 PDF 取，按大写为主、数字印证裁决；PDF 也取不到则 null，不猜。
-- `project` 兜底（三层）：PDF 明细栏取 `*分类*品名` 优先；数电票 OFD/XML 无「项目名称」语义字段且 PDF 取不到时，用 `*生产生活服务*餐饮费`；**非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送），同样用该固定值兜底，否则保持 null。`CateringKeywords` 是唯一词表，`ReimbursementCategory.DINING_KEYWORDS` 直接引用它。同名不视为重复，报销模块可手动改备注区分。
-- 未识别字段日志：只在**打包流程结束时**写 `files/logs/未识别字段-YYYYMMDD-HHmmss.csv`（UTF-8 BOM + CRLF + RFC 4180 转义），保留最近 10 份；扫描后不写中间态。列固定为 `文件名,邮件标题,邮件日期,未识别字段,处理方法`，处理方法是「手动补全 / 已放弃 / 仍缺失 / 未打包」之一。缺失字段必须用**扫描结束时**的快照（打包后已被补全），不要事后重算。邮件标题/日期来自 `InvoicePreview.mailSubject` / `mailDate`，只在 `downloadAttachments` 回填（reuse 分支也要 copy 回填）。导出是可选操作，走 `ShareCoordinator`（`text/csv`），不导出也保留在私有目录。
+- OFD/XML 字段只经 `InvoiceMetadataReader` 读。**OFD/XML 优先、PDF 兜底**：OFD/XML 读到的字段不覆盖，为 null 的才用 PDF 补（号码：文件名 → PDF 唯一 20 位；金额：大写为主、数字印证；日期：开票日期；销售方：PDF 名称）。类型 1 与纯视觉 OFD 的五字段全部从 PDF 取，PDF 也取不到则 null，不猜。
+- 数电票判定只看 `InvoiceFallback.isDigitalInvoice`：`parsedFrom != null` 且销售方不是 `12306` 且 OFD/XML 真的给出号码或价税合计。**纯视觉 OFD**（只有 `OFD.xml` + `Content.xml` + 图片）读出来全 null，必须按类型 1 走 PDF，否则五字段全空且项目会被误套餐饮兜底（2026-11-29 滴滴样本）。
+- `project` 兜底（三层）：PDF 明细栏取 `*分类*品名` 优先（明细名可跨**一个**空行续行，分栏版式会在中间插空行；连续两个空行视为结束）；数电票 OFD/XML 无「项目名称」语义字段且 PDF 取不到时，用 `*生产生活服务*餐饮费`；**非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送），同样用该固定值兜底，否则保持 null。`CateringKeywords` 是唯一词表，`ReimbursementCategory.DINING_KEYWORDS` 直接引用它。同名不视为重复，报销模块可手动改备注区分。
+- 未识别字段日志：只在**打包流程结束时**写 `files/logs/未识别字段-YYYYMMDD-HHmmss.csv`（UTF-8 BOM + CRLF + RFC 4180 转义），保留最近 10 份；扫描后不写中间态。列固定为 `文件名,邮件标题,邮件日期,未识别字段,处理方法`，处理方法是「手动补全 / 已放弃 / 仍缺失 / 未打包」之一。缺失字段必须用**扫描结束时**的快照（打包后已被补全），不要事后重算。邮件标题/日期来自 `InvoicePreview.mailSubject` / `mailDate`，只在 `downloadAttachments` 回填（reuse 分支也要 copy 回填）。日志**自动落盘**，写成功后发票首页弹 Snackbar「发现 N 张发票共 M 个字段未识别，日志已保存」，点「查看」用 FileProvider + `ACTION_VIEW`（`text/csv`）直接打开；无 CSV 查看器时退化为系统分享。导出仍是可选操作，走 `ShareCoordinator`（`text/csv`），不导出也保留在私有目录。
 - PDF 文本只经 `PdfTextExtractor` 提取；提取层不做归一化（NUL、全角、`¥` 原样保留），归一化与金额裁决只在 `InvoiceSummaryParser`。
-- `invoiceNumber`：有 `parsedFrom` 的票只从 OFD/XML 取；类型 1 走 `InvoiceNumberParser`，优先级为**文件名 20 位数字 → PDF 全文唯一的 20 位数字 → null**。多个不同 20 位数字一律不猜（文件名多个就退到 PDF，PDF 也多个就留 null 并写 warning）。只认**连续** 20 位数字，不把被空格/NUL 分开的数字拼起来。
+- `invoiceNumber`：有 OFD/XML 号码就以它为准；OFD/XML 没给号码（含纯视觉 OFD、类型 1）走 `InvoiceNumberParser`，优先级为**文件名 20 位数字 → PDF 全文唯一的 20 位数字 → null**。多个不同 20 位数字一律不猜（文件名多个就退到 PDF，PDF 也多个就留 null 并写 warning）。只认**连续** 20 位数字，不把被空格/NUL 分开的数字拼起来。
 - 「CMap 读数」只能来自 `PdfTextExtractor` 的 `PdfText.variants`（按字体分组）；不要在 parser 里另开 PDF 解析。
 - 金额裁决口径（第六轮定稿、第七轮补 ①，不要自行改）：
   - 判据是「一个大写金额 + 该金额能在全文数字里找到」；数字池 = `\d+\.\d{2}` ∪ 带 `¥` 的数字；
@@ -78,12 +79,13 @@
 | 包 | 职责 |
 |---|---|
 | `MainActivity` / `Navigation.kt` | 入口；Navigation3，`NavKey` 为 `@Serializable data object`（`Main`、`Settings`、`ExportTemplates`） |
-| `ui/main`, `ui/invoice`, `ui/reimbursement`, `ui/records`, `ui/settings` | Compose 页面 + ViewModel；**无 DI 框架**，ViewModel 用 `from(context)` 手工装配 |
+| `ui/main`, `ui/invoice`, `ui/reimbursement`, `ui/records`, `ui/camera`, `ui/settings` | Compose 页面 + ViewModel；**无 DI 框架**，ViewModel 用 `from(context)` 手工装配 |
 | `ui/components` | 共享组件：`AppScaffold` / `FilterCard` / `BatchToolbar` / `ListHeader` / `RecordRow` / `DataTable` / `TotalBar` / `AppDialogs` / `DatePickers` / `MonthCalendar` / `CloudBackupDialog` / `ButtonIcon` |
 | `mail/` | `InvoiceScanner` 编排：IMAP 连接、取邮件、下载、调用各解析器、临时文件生命周期 |
 | `invoice/` | 纯 Kotlin 领域层（可 JVM 直测）：分组、元数据、PDF 文本、金额/号码裁决、补全、打包、餐饮词表、未识别字段日志 |
 | `reimbursement/` | 报销领域层（纯 Kotlin）：记录模型、种类关键词、按 key 去重导入、导出 |
 | `records/` | 工作记录领域层（纯 Kotlin）：记录模型、筛选/合计、候选、导入、导出与模板 |
+| `camera/` | 现场拍照：`WatermarkSettings`（DataStore `camera_settings`）、`WatermarkLayout`（九宫格）、`WatermarkPainter`（Bitmap 合成 + EXIF 摆正）、`LocationProvider`（LocationManager） |
 | `export/` | 通用 OOXML（`.xlsx`）写入器 |
 | `backup/` | OSS V1 签名、Http 客户端、探针、两套备份服务 |
 | `security/` | DataStore + Tink 凭据存储、`LogMask` 脱敏 |
@@ -144,7 +146,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 51 个测试类 / 313 个 @Test / 3 个 @Ignore）
+# JVM 单测（全量，当前 55 个测试类 / 336 个 @Test / 3 个 @Ignore）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -210,6 +212,14 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | `ImportedTemplateExportDeviceTest` | `assistant.templates.import` | SAF 导入保存后的模板导出 |
 | `ExportTemplatesScreenUiTest` | `assistant.templates.ui` | 模板列表 → 新建 → 新增列弹窗 |
 
+## 现场拍照（第三十七轮）
+- 入口：底部第 4 个 tab。CameraX 取景/拍照，拍完后把水印烧进 JPEG；实时预览只是近似，不参与成片。
+- 水印项：标题（开启显示时必填）、日期（当天 / 指定日期 + 4 种格式）、地点（开启显示时必填）、经纬度（`LocationManager` 自动定位，6 位小数；取不到隐藏该行，不写假坐标）。
+- 布局：九宫格位置、字号（按成品宽度 3.2% / 4.2% / 5.5%）、白/黑/黄、无/描边阴影/半透明底板。**不做字体族切换**（2026-11-29 确认只要字号/颜色/描边底板）。
+- 成品落 `files/photos/`，分享走 `ShareCoordinator`（`image/jpeg`）。chooser 返回后问「是否录入新的工作记录」；回答后清空预览回到取景，**不删成品文件**（分享目标可能仍在读 URI）。
+- 选「是」→ `RecordsViewModel.openCreate(company = 水印地点)`，新增弹框企业名称预填、日期默认今天。
+- 权限：进入 tab 申请相机 + 定位；拒绝相机显示说明卡，拒绝定位只隐藏经纬度。定位权限有、但拍照时还没拿到坐标 → 提示「定位未完成，水印已省略经纬度」。
+
 ## 历史决策索引
 
 细节、当时的真机输出与失败原因都在 `git log`；这里只留结论和仍然生效的入口。
@@ -252,3 +262,4 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | 三十四 | 2026-11-25 | 日期选择器重做（`AppDatePickerDialog` / `AppDateRangePickerDialog`）、记录第一行操作区、报销导出 |
 | 三十五 | 2026-11-25 | `AppMonthCalendar`（M3 星期栏在多字标签下裁成「星」）、导出不再提示条数、`CloudBackupDialog` |
 | 三十六 | 2026-11-27 | 餐饮票项目兜底（`CateringKeywords` 与报销种类共用词表）、未识别字段 CSV 日志 + 可选导出、地点列 100→112dp |
+| 三十七 | 2026-11-29 | 现场拍照（CameraX + 水印九宫格/字号/颜色/底板；分享后询问录入工作记录，企业名取水印地点）；未识别字段日志自动保存 + 点「查看」打开 CSV；明细名跨空行续行（邮件1 项目补全） |

@@ -1,0 +1,234 @@
+package com.example.assistant.ui.camera
+
+import android.content.Context
+import android.util.Log
+import androidx.camera.core.CameraSelector
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.assistant.camera.CameraSettingsStore
+import com.example.assistant.camera.GeoPoint
+import com.example.assistant.camera.LocationProvider
+import com.example.assistant.camera.WatermarkPainter
+import com.example.assistant.camera.WatermarkSettings
+import com.example.assistant.camera.createCameraSettingsStore
+import com.example.assistant.share.ShareCoordinator
+import com.example.assistant.share.ShareOutcome
+import com.example.assistant.share.shareCoordinator
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 现场拍照页状态。 */
+data class CameraUiState(
+  val settings: WatermarkSettings = WatermarkSettings(),
+  val point: GeoPoint? = null,
+  val locating: Boolean = false,
+  /** 已烧好水印、等待确认分享的成品。 */
+  val captured: File? = null,
+  val processing: Boolean = false,
+  val message: String? = null,
+  /** 分享面板已拉起，等用户回答「是否录入新的工作记录」。 */
+  val askRecord: Boolean = false,
+  val settingsOpen: Boolean = false,
+  val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+)
+
+/**
+ * 现场拍照的编排：水印配置 → 拍照 → 烧水印 → 预览 → 分享 → 询问录入工作记录。
+ *
+ * 相机预览/拍照由 [CameraScreen] 里的 CameraX 负责；这里只处理文件与状态，
+ * 方便把「水印校验、合成、分享结果」单独测。
+ */
+class CameraViewModel(
+  private val appContext: Context,
+  private val store: CameraSettingsStore,
+  private val locationProvider: LocationProvider,
+  private val shareCoordinator: ShareCoordinator,
+  private val today: () -> LocalDate = { LocalDate.now() },
+) : ViewModel() {
+  private val photosDir = File(appContext.filesDir, "photos")
+
+  private val _state = MutableStateFlow(CameraUiState())
+  val state: StateFlow<CameraUiState> = _state.asStateFlow()
+
+  init {
+    viewModelScope.launch {
+      store.settings.collect { settings ->
+        _state.update { current -> current.copy(settings = settings) }
+      }
+    }
+    locate()
+  }
+
+  // ------------------------------------------------------------------ 设置
+
+  fun openSettings() {
+    _state.update { it.copy(settingsOpen = true) }
+  }
+
+  /** 取消设置：不保存草稿。 */
+  fun dismissSettings() {
+    _state.update { it.copy(settingsOpen = false) }
+  }
+
+  /** 关闭设置并落盘；校验不通过也允许关闭，拍照时再拦。 */
+  fun closeSettings(settings: WatermarkSettings = _state.value.settings) {
+    _state.update { it.copy(settingsOpen = false, settings = settings) }
+    viewModelScope.launch {
+      runCatching { store.save(settings) }
+        .onFailure { Log.w(TAG, "save settings failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+  }
+
+  // ------------------------------------------------------------------ 定位
+
+  fun locate() {
+    if (_state.value.locating) return
+    if (!locationProvider.hasPermission()) return
+    _state.update { it.copy(locating = true) }
+    viewModelScope.launch {
+      val point = runCatching { locationProvider.current() }.getOrNull()
+      _state.update { it.copy(point = point, locating = false) }
+    }
+  }
+
+  // ------------------------------------------------------------------ 拍照
+
+  /** 拍照前校验；返回非 null 时 UI 直接提示，不启动快门。 */
+  fun captureBlocked(): String? = _state.value.settings.validate(today())
+
+  /** CameraX 的目标文件；拍完由 [onCaptured] 烧水印后删掉原图。 */
+  fun newCaptureFile(): File {
+    photosDir.mkdirs()
+    return File(photosDir, "capture-${STAMP.format(LocalDateTime.now())}.jpg")
+  }
+
+  fun onCaptured(raw: File) {
+    val settings = _state.value.settings
+    val error = settings.validate(today())
+    if (error != null) {
+      raw.delete()
+      _state.update { it.copy(message = error) }
+      return
+    }
+    _state.update { it.copy(processing = true) }
+    viewModelScope.launch {
+      val lines = settings.lines(_state.value.point, today())
+      val target = File(photosDir, "现场拍照-${STAMP.format(LocalDateTime.now())}.jpg")
+      val ok =
+        withContext(Dispatchers.IO) {
+          WatermarkPainter.paint(raw, target, lines, settings)
+        }
+      raw.delete()
+      if (ok) {
+        val missingLocation =
+          settings.showCoordinates &&
+            _state.value.point == null &&
+            locationProvider.hasPermission()
+        _state.update {
+          it.copy(
+            captured = target,
+            processing = false,
+            message = if (missingLocation) "定位未完成，水印已省略经纬度" else null,
+          )
+        }
+        Log.i(TAG, "captured ${target.name} lines=${lines.size}")
+      } else {
+        _state.update { it.copy(processing = false, message = "照片保存失败，请重试") }
+      }
+    }
+  }
+
+  fun onCaptureFailed(reason: String?) {
+    _state.update { it.copy(message = "拍照失败：${reason ?: "未知原因"}") }
+  }
+
+  /** 重拍：删掉成品，回到取景。 */
+  fun retake() {
+    val captured = _state.value.captured
+    _state.update { it.copy(captured = null) }
+    captured?.delete()
+  }
+
+  // ------------------------------------------------------------------ 分享
+
+  fun share() {
+    val file = _state.value.captured ?: return
+    viewModelScope.launch {
+      val outcome =
+        runCatching {
+            shareCoordinator.share(
+              file = file,
+              mime = "image/jpeg",
+              chooserTitle = "分享现场照片",
+            )
+          }
+          .getOrElse { error ->
+            ShareOutcome(
+              accepted = false,
+              reason = "分享异常：${error.javaClass.simpleName}",
+              message = "分享异常：${error.javaClass.simpleName}",
+            )
+          }
+      if (outcome.accepted) {
+        _state.update { it.copy(askRecord = true) }
+      } else {
+        _state.update { it.copy(message = "分享失败：${outcome.reason ?: "未知原因"}") }
+      }
+      Log.i(TAG, "share accepted=${outcome.accepted} file=${file.name}")
+    }
+  }
+
+  /**
+   * 关掉「是否录入工作记录」并回到取景。
+   *
+   * 只清 UI 状态，**不删成品文件**：系统分享的目标应用可能还在异步读取 URI，
+   * 立刻删除会让对方拿到一个空文件；文件留在 files/photos 由用户自己在系统里管理。
+   */
+  fun dismissAskRecord() {
+    _state.update { it.copy(askRecord = false, captured = null) }
+  }
+
+  // ------------------------------------------------------------------ 其它
+
+  fun toggleLens() {
+    _state.update {
+      it.copy(
+        lensFacing =
+          if (it.lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT
+          else CameraSelector.LENS_FACING_BACK
+      )
+    }
+  }
+
+  fun showMessage(message: String) {
+    _state.update { it.copy(message = message) }
+  }
+
+  fun consumeMessage() {
+    _state.update { it.copy(message = null) }
+  }
+
+  companion object {
+    private const val TAG = "Camera"
+    private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+
+    fun from(context: Context): CameraViewModel {
+      val app = context.applicationContext
+      return CameraViewModel(
+        appContext = app,
+        store = createCameraSettingsStore(app),
+        locationProvider = LocationProvider(app),
+        shareCoordinator = shareCoordinator(app),
+      )
+    }
+  }
+}

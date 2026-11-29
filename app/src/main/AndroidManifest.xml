@@ -2,6 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 现场拍照：相机与定位（经纬度水印自动定位，不用 GMS） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- 没有相机的设备也能装：拍照 tab 会提示不支持，不影响发票/记录模块 -->
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
 
     <!-- 只用系统分享面板；微信是否可分享由系统 chooser 自己决定，不再查询微信包。 -->
     <queries>

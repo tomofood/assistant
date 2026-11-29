@@ -31,7 +31,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -61,6 +63,7 @@ import com.example.assistant.ui.invoice.InvoiceEditDialog
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
 import com.example.assistant.ui.invoice.InvoiceSelection
 import com.example.assistant.ui.invoice.ReviewUiState
+import com.example.assistant.ui.invoice.UnrecognizedLogPrompt
 import com.example.assistant.ui.theme.Dimens
 import com.example.assistant.ui.theme.Theme
 import java.math.BigDecimal
@@ -83,6 +86,7 @@ fun MainScreen(
   val settings by viewModel.scanDefaults.collectAsStateWithLifecycle()
   val message by viewModel.message.collectAsStateWithLifecycle()
   val unrecognizedLog by viewModel.unrecognizedLog.collectAsStateWithLifecycle()
+  val logPrompt by viewModel.logPrompt.collectAsStateWithLifecycle()
 
   // 从设置页回到首页时重新读一次扫描默认值。
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshScanDefaults() }
@@ -110,6 +114,9 @@ fun MainScreen(
     onOpenSettings = onOpenSettings,
     logAvailable = unrecognizedLog != null,
     onExportLog = viewModel::exportUnrecognizedLog,
+    logPrompt = logPrompt,
+    onLogPromptShown = viewModel::consumeLogPrompt,
+    onOpenLog = viewModel::openUnrecognizedLog,
   )
 
   (state as? ReviewUiState.Editing)?.let { editing ->
@@ -145,6 +152,10 @@ internal fun InvoiceHomeScreen(
   /** 本次打包流程结束且存在未识别字段日志时为 true。 */
   logAvailable: Boolean = false,
   onExportLog: () -> Unit = {},
+  /** 日志刚写成功时的提示；展示后调用 [onLogPromptShown]。 */
+  logPrompt: UnrecognizedLogPrompt? = null,
+  onLogPromptShown: () -> Unit = {},
+  onOpenLog: () -> Unit = {},
 ) {
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(message) {
@@ -152,6 +163,20 @@ internal fun InvoiceHomeScreen(
       onMessageShown()
       snackbarHostState.showSnackbar(message)
     }
+  }
+
+  // 未识别字段日志已自动保存：提示一次，点「查看」直接打开 CSV。
+  LaunchedEffect(logPrompt) {
+    val prompt = logPrompt ?: return@LaunchedEffect
+    onLogPromptShown()
+    val result =
+      snackbarHostState.showSnackbar(
+        message = "发现 ${prompt.invoiceCount} 张发票共 ${prompt.fieldCount} 个字段未识别，日志已保存",
+        actionLabel = "查看",
+        withDismissAction = true,
+        duration = SnackbarDuration.Long,
+      )
+    if (result == SnackbarResult.ActionPerformed) onOpenLog()
   }
 
   var batchMode by remember { mutableStateOf(false) }
@@ -176,7 +201,10 @@ internal fun InvoiceHomeScreen(
       item { ScanCard(state = state, onScan = onScan, onCancelScan = onCancelScan, onCancelPack = onCancelPack) }
       if (logAvailable) {
         item {
-          TextButton(onClick = onExportLog) { Text("导出未识别字段日志") }
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onOpenLog) { Text("查看未识别字段日志") }
+            TextButton(onClick = onExportLog) { Text("导出") }
+          }
         }
       }
       item { Spacer(Modifier.height(Dimens.xs)) }

@@ -173,8 +173,11 @@ class RecordsViewModel(
 
   // ---------------------------------------------------------------- 编辑草稿
 
-  fun openCreate() {
-    val draft = RecordDraft(date = today())
+  /**
+   * 新增草稿；[company] 由现场拍照模块预填（水印地点），其余字段留空。
+   */
+  fun openCreate(company: String = "") {
+    val draft = RecordDraft(date = today(), company = company)
     _state.update { it.copy(draft = draft, message = null) }
     refreshDraftSuggestions(draft)
   }

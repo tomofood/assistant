@@ -180,10 +180,19 @@ class InvoiceSummaryParser {
       }
       val sb = StringBuilder(head.value)
       var next = index + 1
+      // 分栏版式常在明细名中间插一个空行（pdftotext 与部分 PDFBox 输出都会），
+      // 允许跨**一个**空行续行；连续两个空行仍视为栏位结束，避免把下一块内容粘上来。
+      var blanks = 0
       while (next < lines.size) {
         val tail = lines[next].trim()
+        if (tail.isEmpty()) {
+          if (++blanks > 1) break
+          next++
+          continue
+        }
         if (!isItemContinuation(tail)) break
         sb.append(tail)
+        blanks = 0
         next++
       }
       result.add(sb.toString())

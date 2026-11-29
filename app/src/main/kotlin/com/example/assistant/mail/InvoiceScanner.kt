@@ -6,6 +6,7 @@ import com.example.assistant.invoice.AttachmentFileName
 import com.example.assistant.invoice.AmountSource
 import com.example.assistant.invoice.DownloadedAttachment
 import com.example.assistant.invoice.FileNameSanitizer
+import com.example.assistant.invoice.InvoiceFallback
 import com.example.assistant.invoice.InvoiceGroupResult
 import com.example.assistant.invoice.InvoiceGrouper
 import com.example.assistant.invoice.InvoiceMetadataReader
@@ -50,8 +51,8 @@ import org.eclipse.angus.mail.imap.IMAPFolder
  *
  * [downloadAttachments] 下载第二阶段命中的附件；[groupAttachments] 再按
  * PDF/OFD/XML/ZIP 结构分组为发票；[parseMetadata] 只从 `parsedFrom` 的 OFD/XML
- * 读结构化字段；[parsePdf] 再补 PDF 才能给的字段（类型 1 的号码、金额与开票日期、
- * 数电票的 `project` 兜底）。
+ * 读结构化字段；[parsePdf] 按「OFD/XML 优先、PDF 兜底」补齐仍为 null 的字段
+ * （类型 1 全部从 PDF 取，纯视觉 OFD 也走这条）。
  *
  * 约束：
  * - 全程 READ_ONLY + BODY.PEEK，不把邮件标已读；
@@ -116,7 +117,8 @@ class InvoiceScanner internal constructor(
    * 从每张发票的 `parsedFrom` 读 OFD/XML 字段并回填。
    *
    * 类型 1（`parsedFrom == null`）直接跳过；结构不可读时保留空字段并记 warning，
-   * 不抛异常、不用 PDF 兜底。逐字段来源由 [InvoiceMetadataReader] 记在 `sources`。
+   * 不抛异常。读不到的字段留给 [parsePdf] 用 PDF 兜底，这里不做二次猜测。
+   * 逐字段来源由 [InvoiceMetadataReader] 记在 `sources`。
    */
   fun parseMetadata(previews: List<InvoicePreview>): List<InvoicePreview> {
     val parsed = previews.map { preview ->
@@ -160,15 +162,16 @@ class InvoiceScanner internal constructor(
   }
 
   /**
-   * 从 PDF 文本补字段，只补 PDF 才能给的那些：
+   * 从 PDF 文本补字段，**OFD/XML 优先、PDF 兜底**：
    * - **类型 1**（`parsedFrom == null`）：`invoiceNumber` 走 [InvoiceNumberParser] 的优先级
    *   （文件名 20 位数字 → PDF 全文唯一 20 位数字 → null），`amountCents` 走
    *   [InvoiceSummaryParser.parse] 的三层裁决（大写为主、数字印证），`displayDate` 取 PDF
    *   **开票日期**；出行日期优先只在 OFD/XML 分支实现；
-   * - **数电票**（有 `parsedFrom` 且非铁路票）：`project` 走两层兜底（PDF 明细栏 → 固定值）。
+   * - **有 `parsedFrom`**：OFD/XML 已读到的字段**不覆盖**，只补仍为 null 的字段；
+   *   号码仍按文件名 → PDF 唯一 20 位数字；铁路票的 `project` 已由 XBRL 拼成「车票：A-B」，不覆盖。
    *
-   * 有 `parsedFrom` 的票**号码与金额都不从 PDF 取**，OFD/XML 读不到就留 null，不猜。
-   * 铁路票的 `project` 已由 XBRL 拼成「车票：A-B」，不覆盖。
+   * 纯视觉 OFD（只有页面/图片，`CustomData` 与 `CustomTag.xml` 都没有）读出来全 null，
+   * 由 [InvoiceFallback.isDigitalInvoice] 判为「不是数电票」，按类型 1 走 PDF，避免五字段全空。
    *
    * PDF 打不开或文本为空时保留原字段并记 warning，不抛异常。
    */
@@ -191,7 +194,12 @@ class InvoiceScanner internal constructor(
         val text = pdf?.text
         val isType1 = preview.parsedFrom == null
         val digitalInvoice =
-          preview.parsedFrom != null && preview.seller != InvoiceMetadataReader.RAILWAY_SELLER
+          InvoiceFallback.isDigitalInvoice(
+            parsedFrom = preview.parsedFrom,
+            seller = preview.seller,
+            invoiceNumber = preview.invoiceNumber,
+            amountCents = preview.amountCents,
+          )
         if (text.isNullOrBlank()) {
           if (isType1) unresolved++
           Log.w(
@@ -215,9 +223,10 @@ class InvoiceScanner internal constructor(
           return@map if (fallbackProject != null) preview.copy(project = fallbackProject) else preview
         }
 
-        val summary = if (isType1) summaryParser.parse(text, pdf.variants) else null
-        // 类型 1 的号码只能从文件名/PDF 拿；有 parsedFrom 的票号码来自 OFD/XML，不在这里补。
-        val number = if (isType1) numberParser.parse(preview.fileName, text) else null
+        val summary = summaryParser.parse(text, pdf.variants)
+        // 号码：OFD/XML 已给出就不再用 PDF；类型 1 或 OFD 缺号码时走文件名 → PDF 唯一 20 位。
+        val number =
+          if (preview.invoiceNumber == null) numberParser.parse(preview.fileName, text) else null
         val seller = preview.seller ?: summary?.seller
         val project =
           preview.project
@@ -231,8 +240,8 @@ class InvoiceScanner internal constructor(
         val updated =
           preview.copy(
             invoiceNumber = preview.invoiceNumber ?: number?.invoiceNumber,
-            amountCents = summary?.amountCents ?: preview.amountCents,
-            amountSource = summary?.amountSource ?: preview.amountSource,
+            amountCents = preview.amountCents ?: summary?.amountCents,
+            amountSource = preview.amountSource ?: summary?.amountSource,
             displayDate = preview.displayDate ?: summary?.displayDate,
             project = project,
             seller = seller,

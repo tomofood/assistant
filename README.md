@@ -39,12 +39,13 @@ app/src/main/kotlin/com/example/assistant/
   invoice/       分组、元数据、PDF 文本、金额/号码裁决、补全、打包（纯 Kotlin）
   reimbursement/ 报销模型、种类关键词、按 key 去重导入、导出
   records/       工作记录模型、筛选/合计、候选、导入导出与模板
+  camera/        现场拍照水印：配置模型、九宫格布局、Bitmap 合成、定位、DataStore
   export/        XlsxWriter（通用 OOXML）
   backup/        OSS V1 签名、Http 客户端、探针、两套备份服务
   security/      Tink/Keystore 凭据、日志脱敏
   share/         系统分享面板封装（FileProvider）
   data/          assistant.db / workbench.db / record_settings（DataStore）
-  ui/            Compose：main / invoice / reimbursement / records / settings / components / theme
+  ui/            Compose：main / invoice / reimbursement / records / camera / settings / components / theme
 app/src/test/          # JVM 单测（纯 JVM，不引 Robolectric，假实现注入）
 app/src/androidTest/   # 真机 instrumentation（默认 assumeTrue 跳过）
 app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
@@ -64,10 +65,12 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 | Tink + Android Keystore | 1.24.0 | 授权码 / OSS Secret 的 AEAD 密文（EncryptedSharedPreferences 已弃用） |
 | Angus Mail | 2.0.5 | 附件名解码、multipart、`BODY.PEEK` 都靠它；不手写协议 |
 | PDFBox-Android | 2.0.27.0 | PDF 文本与字体（CMap）读数 |
+| CameraX | 1.7.0 | 现场拍照：实时预览 + 拍照 + 旋转控制；不手写 Camera2 |
+| ExifInterface | 1.4.2 | 拍照 JPEG 的 EXIF 方向修正（合成水印前摆正） |
 | kotlinx-serialization-json | 1.13.0 | 备份 JSON、导出模板、清单 |
 | desugar_jdk_libs | 2.1.5 | minSdk 24 用 `java.time` |
 
-不引 Retrofit/OkHttp：OSS 只有 PUT/GET/DELETE，`HttpURLConnection` 够用且签名头完全可控。不引图片库。
+不引 Retrofit/OkHttp：OSS 只有 PUT/GET/DELETE，`HttpURLConnection` 够用且签名头完全可控。不引图片库。定位不用 FusedLocation（本机无 GMS），只用系统 `LocationManager`。
 
 ## 4. 关键设计
 
@@ -113,6 +116,8 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 
 ### 4.5 金额解析
 
+**OFD/XML 优先、PDF 兜底**：`parseMetadata` 读到的字段不再被 PDF 覆盖；`parsePdf` 只补仍为 null 的字段（号码走文件名 → PDF 唯一 20 位数字；金额走下面的三层裁决；日期取开票日期；销售方取 PDF 名称）。类型 1 与「纯视觉 OFD」五字段全部走 PDF。
+
 判据是「一个大写金额 + 该金额能在全文数字里找到」。数字池 = `\d+\.\d{2}` ∪ 带 `¥` 的数字。先归一化（控制字符/全角/`￥` 统一；NUL 换**空格**而非删除，删了会把 `145.28` 粘成假数），再只对 `¥` 后允许拼回被分隔的数字，最后三层裁决：
 
 1. **CMap 读数**：恰好一个字体「大写 + 该字体自己的数字」自证，且与合并文本首个大写不同 → 取它（`CMAP_UPPER`）；两个字体各自自证时不改判，但写 warning 请人工确认。
@@ -125,13 +130,16 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 
 ### 4.5.1 项目字段兜底
 
-三层，越靠前越优先：
+三层，越靠前越优先；「数电票」由 `InvoiceFallback.isDigitalInvoice` 判定，**不是「有 `parsedFrom` 就算」**：
 
-1. PDF 明细栏能取到 `*分类*品名` → 直接用；
-2. 数电票（有 OFD/XML 且非铁路票）取不到 → `*生产生活服务*餐饮费`；
+0. OFD/XML 已给出的项目直接使用，不被 PDF 覆盖；
+1. PDF 明细栏能取到 `*分类*品名` → 直接用；明细名允许跨**一个**空行续行（分栏版式会在中间插空行；连续两个空行视为结束，避免粘到下一栏）；
+2. 数电票（OFD/XML 真的给出号码或价税合计，且非铁路票）取不到 → `*生产生活服务*餐饮费`；
 3. **非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送）→ 同样用该固定值，否则保持 `null`。
 
 第 3 层是给类型 1 餐饮票准备的：这类票没有 OFD/XML，原规则下项目恒为 null，列表只能显示「未识别」。判定只看销售方与文件名，不看金额/日期，避免乱猜；PDF 读不出时也会走这一层。
+
+**纯视觉 OFD**（只有 `OFD.xml` + `Content.xml` + 图片，没有 `CustomData` / `CustomTag.xml` / `Attachs`）读出来全是 null；2026-11-29 的滴滴样本就是这种。若仍按数电票处理，PDF 摘要会被整段跳过，五字段全空，项目还会被误标成餐饮费。现在这类票按类型 1 走 PDF：号码/日期/金额/销售方全部从票面取，项目回到 `*运输服务*客运服务费`（报销种类「交通运输」）。
 
 `CateringKeywords` 是唯一词表，报销统计的 `ReimbursementCategory.DINING_KEYWORDS` 直接引用它，所以兜底写进 `project` 后，报销种类必然判成「餐饮」。同名不视为重复，报销模块可手动改备注区分。
 
@@ -146,7 +154,8 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 - 「未识别字段」取**扫描结束时**的缺失快照（打包后字段已被补全，不能再算）。
 - 「处理方法」四选一：`手动补全` / `已放弃` / `仍缺失` / `未打包`。
 - 编码 UTF-8 + BOM、CRLF、RFC 4180 转义，Excel 双击可直接打开。
-- 导出是可选的：首页「收取发票」卡片下方出现「导出未识别字段日志」按钮，点它才走系统分享（`text/csv`）；不点也一直留在私有目录。
+- 日志**自动保存**，不需要用户先点导出；写盘成功后首页弹 Snackbar「发现 N 张发票共 M 个字段未识别，日志已保存」，点「查看」用 FileProvider + `ACTION_VIEW`（`text/csv`）直接打开；设备没有 CSV 查看器时自动退化为系统分享面板。
+- 首页卡片下方同时保留「查看未识别字段日志 / 导出」两个按钮；文件一直留在私有目录，导出只是可选动作。
 - 邮件标题/日期来自 `InvoicePreview.mailSubject` / `mailDate`，在 `downloadAttachments` 阶段回填（reuse 分支也要补），只给日志用，不参与解析。
 
 ### 4.6 列表、补全与取消
@@ -163,7 +172,7 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 
 ### 4.8 存储、权限与分享
 
-全部在应用私有目录（`filesDir` 及其子目录），不写公共存储。`file_paths.xml` 只映射 `files/archives/`、`exports/` 与 `logs/`，**不写 `<root-path>`**。
+全部在应用私有目录（`filesDir` 及其子目录），不写公共存储。`file_paths.xml` 只映射 `files/archives/`、`exports/`、`logs/` 与 `photos/`，**不写 `<root-path>`**。
 
 `allowBackup="false"`：默认备份会把 Tink 密文还原到没有对应 Keystore 主密钥的设备，读取直接 `InvalidKeyException`。明文只在 `src/debug` 对回环地址放开，供 OSS 头回归测试。
 
@@ -220,6 +229,25 @@ app/src/debug/         # 仅 debug：回环地址明文（OSS 头回归）
 - **刷新与提示**：切到该 tab 时 `refresh()` 重读 Room + recompute，不置 loading；提示「已打包 N 张，已加入报销统计 X 张」，X=0 写「报销统计已是最新」，导入失败只记日志。
 - **导出**：固定七列，日期序列号、金额真数字；文件名 `报销统计-<时间戳>.xlsx`。
 - **云备份**：`reimbursements.json` + manifest + `backups/reimbursements-<stamp>.json`，与 `records-*` 完全隔离；恢复替换本地全部行，**无回退**。
+
+### 4.12 现场拍照
+
+底部第 4 个 tab，与发票/报销/记录并列。CameraX 取景 + 实时水印预览，拍照后按原图合成水印，再预览确认、分享。
+
+| 水印项 | 规则 |
+| --- | --- |
+| 标题 | 文本；开启显示时**不能为空**，否则快门被拦下并提示 |
+| 日期 | 默认当天，可切「指定日期」；格式 `yyyy-MM-dd` / `yyyy年M月d日` / `yyyy/MM/dd` / `M月d日` |
+| 地点 | 文本；开启显示时**不能为空** |
+| 经纬度 | `LocationManager`（GPS → NETWORK）自动定位，保留 6 位小数；取不到时**隐藏该行**，不显示假坐标 |
+| 布局 | 九宫格位置、小/中/大三档字号（按图片宽度比例）、白/黑/黄、无/描边阴影/半透明黑底 |
+
+- 设置存 DataStore `camera_settings`；字号按**成品宽度**的比例算（3.2% / 4.2% / 5.5%），换分辨率不用重调。
+- 成品落 `files/photos/现场拍照-yyyyMMdd-HHmmss.jpg`；长边超过 4096 先按 2 的幂降采样，避免 OOM；按 EXIF 摆正方向后重新编码 JPEG(95)。
+- 分享走 `ShareCoordinator`（`image/jpeg`）。系统 chooser 返回后弹「是否录入新的工作记录？」；选「是」切到工作记录 tab，新增弹框的**企业名称 = 水印地点**，日期默认今天。回答完（是或否）清空预览回到取景，**成品文件不删**：接收方可能还在异步读取 URI。
+- 预览字号按预览宽度等比缩放，与成片「图片宽度 × fraction」同一比例；拍完才发现没定位到（权限有但还没回调）时提示「定位未完成，水印已省略经纬度」。
+- 权限：`CAMERA` + `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`，进入 tab 时一次申请；拒绝相机显示说明卡（可去系统设置），拒绝定位只隐藏经纬度。
+- 真机回归 `CameraWatermarkDeviceTest`（`-e assistant.camera true`）：合成图与无水印底图必须有成片像素差异；水印设置写入 DataStore 后原样读回。
 
 ## 5. 构建、签名与安装
 

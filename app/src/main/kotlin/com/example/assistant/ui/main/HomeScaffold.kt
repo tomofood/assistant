@@ -25,10 +25,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.example.assistant.ExportTemplates
+import com.example.assistant.R
 import com.example.assistant.Settings
+import com.example.assistant.ui.camera.CameraScreen
+import com.example.assistant.ui.camera.CameraViewModel
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
 import com.example.assistant.ui.records.RecordsScreen
@@ -36,16 +40,24 @@ import com.example.assistant.ui.records.RecordsViewModel
 import com.example.assistant.ui.reimbursement.ReimbursementScreen
 import com.example.assistant.ui.reimbursement.ReimbursementViewModel
 
-/** 底部导航的三个入口；默认仍落发票管理。 */
-private enum class HomeTab(
-  val label: String,
-  val filledIcon: ImageVector,
-  val outlinedIcon: ImageVector,
-) {
-  INVOICE("发票管理", Icons.AutoMirrored.Filled.List, Icons.AutoMirrored.Outlined.List),
-  REIMBURSEMENT("报销统计", Icons.Filled.AccountBox, Icons.Outlined.AccountBox),
-  RECORDS("工作记录", Icons.Filled.Create, Icons.Outlined.Create),
+/** 底部导航的四个入口；默认仍落发票管理。 */
+private enum class HomeTab(val label: String) {
+  INVOICE("发票管理"),
+  REIMBURSEMENT("报销统计"),
+  RECORDS("工作记录"),
+  CAMERA("现场拍照"),
 }
+
+@Composable
+private fun HomeTab.icon(selected: Boolean): ImageVector =
+  when (this) {
+    HomeTab.INVOICE ->
+      if (selected) Icons.AutoMirrored.Filled.List else Icons.AutoMirrored.Outlined.List
+    HomeTab.REIMBURSEMENT ->
+      if (selected) Icons.Filled.AccountBox else Icons.Outlined.AccountBox
+    HomeTab.RECORDS -> if (selected) Icons.Filled.Create else Icons.Outlined.Create
+    HomeTab.CAMERA -> ImageVector.vectorResource(R.drawable.ic_camera)
+  }
 
 /**
  * 主页骨架：底部导航（发票管理 / 报销统计 / 工作记录）+ 每个 tab 的页面。
@@ -64,6 +76,8 @@ fun HomeScaffold(
     viewModel(key = "reimbursement") { ReimbursementViewModel.from(context) }
   val recordsViewModel: RecordsViewModel =
     viewModel(key = "records") { RecordsViewModel.from(context) }
+  val cameraViewModel: CameraViewModel =
+    viewModel(key = "camera") { CameraViewModel.from(context) }
 
   AppScaffold(
     title = null,
@@ -81,7 +95,7 @@ fun HomeScaffold(
             },
             icon = {
               Icon(
-                imageVector = if (tab == item) item.filledIcon else item.outlinedIcon,
+                imageVector = item.icon(selected = tab == item),
                 contentDescription = item.label,
               )
             },
@@ -105,6 +119,14 @@ fun HomeScaffold(
           RecordsScreen(
             viewModel = recordsViewModel,
             onOpenTemplates = { onNavigate(ExportTemplates) },
+          )
+        HomeTab.CAMERA ->
+          CameraScreen(
+            viewModel = cameraViewModel,
+            onCreateRecord = { location ->
+              recordsViewModel.openCreate(company = location)
+              tab = HomeTab.RECORDS
+            },
           )
       }
     }

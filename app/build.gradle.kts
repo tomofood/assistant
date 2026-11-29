@@ -145,6 +145,13 @@ dependencies {
 
   // PDF 文本提取：tom-roush 的 PDFBox Android 移植版（桌面版依赖 java.awt，不可直接用）
   implementation(libs.pdfbox.android)
+
+  // 现场拍照：CameraX 预览/拍照 + EXIF 方向修正（华为机无 GMS，定位走 LocationManager）
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
+  implementation(libs.androidx.exifinterface)
 }
 
 ksp {

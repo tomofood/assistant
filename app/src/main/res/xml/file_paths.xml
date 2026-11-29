@@ -6,4 +6,6 @@
     <files-path name="exports" path="exports/" />
     <!-- 未识别字段日志落在 files/logs/，用户可选导出 -->
     <files-path name="logs" path="logs/" />
+    <!-- 现场拍照的水印成品落在 files/photos/，预览后走系统分享 -->
+    <files-path name="photos" path="photos/" />
 </paths>
