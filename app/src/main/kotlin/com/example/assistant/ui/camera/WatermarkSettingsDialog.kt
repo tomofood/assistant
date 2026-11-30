@@ -23,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -40,8 +41,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.assistant.camera.WatermarkBackdrop
 import com.example.assistant.camera.WatermarkColor
-import com.example.assistant.camera.WatermarkDateFormat
-import com.example.assistant.camera.WatermarkDateMode
 import com.example.assistant.camera.WatermarkFontSize
 import com.example.assistant.camera.WatermarkPosition
 import com.example.assistant.camera.WatermarkSettings
@@ -65,7 +64,7 @@ fun WatermarkSettingsDialog(
 ) {
   var draft by remember(settings) { mutableStateOf(settings) }
   var pickingDate by remember { mutableStateOf(false) }
-  val hint = draft.validate(today)
+  val hint = draft.validate()
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -85,14 +84,11 @@ fun WatermarkSettingsDialog(
             modifier = Modifier.fillMaxWidth().padding(start = Dimens.md, end = Dimens.xs, top = Dimens.sm),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text("水印设置", style = MaterialTheme.typography.titleMedium)
-              Text(
-                "标题、地点显示时不能为空；经纬度取不到时自动隐藏",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+            Text(
+              "水印设置",
+              modifier = Modifier.weight(1f),
+              style = MaterialTheme.typography.titleMedium,
+            )
             IconButton(onClick = onDismiss) {
               Icon(Icons.Filled.Close, contentDescription = "关闭")
             }
@@ -114,7 +110,7 @@ fun WatermarkSettingsDialog(
                 value = draft.title,
                 onValueChange = { draft = draft.copy(title = it) },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("标题（显示时必填）") },
+                label = { Text("标题") },
                 enabled = draft.showTitle,
                 singleLine = true,
               )
@@ -126,32 +122,11 @@ fun WatermarkSettingsDialog(
             }
             if (draft.showDate) {
               item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  WatermarkDateMode.entries.forEach { mode ->
-                    FilterChip(
-                      selected = draft.dateMode == mode,
-                      onClick = { draft = draft.copy(dateMode = mode) },
-                      label = { Text(mode.label) },
-                      modifier = Modifier.padding(end = Dimens.xs),
-                    )
-                  }
-                  Spacer(Modifier.weight(1f))
-                  if (draft.dateMode == WatermarkDateMode.FIXED) {
-                    TextButton(onClick = { pickingDate = true }) {
-                      Text(draft.fixedDate?.toString() ?: "选择日期")
-                    }
-                  }
-                }
-              }
-              item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Dimens.xs)) {
-                  WatermarkDateFormat.entries.forEach { format ->
-                    FilterChip(
-                      selected = draft.dateFormat == format,
-                      onClick = { draft = draft.copy(dateFormat = format) },
-                      label = { Text(format.label) },
-                    )
-                  }
+                OutlinedButton(
+                  onClick = { pickingDate = true },
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(draft.dateText(today) ?: draft.date?.toString() ?: "")
                 }
               }
             }
@@ -165,7 +140,7 @@ fun WatermarkSettingsDialog(
                 value = draft.location,
                 onValueChange = { draft = draft.copy(location = it) },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("地点（显示时必填）") },
+                label = { Text("地点") },
                 enabled = draft.showLocation,
                 singleLine = true,
               )
@@ -180,7 +155,7 @@ fun WatermarkSettingsDialog(
             item { SectionTitle("布局") }
             item {
               Column(verticalArrangement = Arrangement.spacedBy(Dimens.xs)) {
-                WatermarkPosition.entries.chunked(3).forEach { row ->
+                WatermarkPosition.display.chunked(2).forEach { row ->
                   Row(horizontalArrangement = Arrangement.spacedBy(Dimens.xs)) {
                     row.forEach { position ->
                       FilterChip(
@@ -256,10 +231,10 @@ fun WatermarkSettingsDialog(
 
   if (pickingDate) {
     AppDatePickerDialog(
-      initial = draft.fixedDate ?: today,
+      initial = draft.date ?: today,
       onDismiss = { pickingDate = false },
       onConfirm = { picked ->
-        draft = draft.copy(dateMode = WatermarkDateMode.FIXED, fixedDate = picked)
+        draft = draft.copy(date = picked)
         pickingDate = false
       },
       title = "水印日期",

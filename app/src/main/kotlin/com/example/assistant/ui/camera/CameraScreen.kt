@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -74,6 +77,7 @@ import com.example.assistant.R
 import com.example.assistant.camera.GeoPoint
 import com.example.assistant.camera.WatermarkBackdrop
 import com.example.assistant.camera.WatermarkColor
+import com.example.assistant.camera.WatermarkLayout
 import com.example.assistant.camera.WatermarkPosition
 import com.example.assistant.camera.WatermarkSettings
 import com.example.assistant.ui.components.AppScaffold
@@ -128,10 +132,15 @@ fun CameraScreen(
     }
   }
 
-  // 从系统设置返回时重新判断权限，授权后不用重启 App。
+  // 从系统设置返回时重新判断权限，授权后不用重启 App；
+  // 分享面板/目标应用盖住本页时会先 ON_PAUSE，回来后 ON_RESUME 才算分享结束。
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     hasCamera = hasPermission(context, Manifest.permission.CAMERA)
     hasLocation = hasLocationPermission(context)
+    viewModel.onHostResumed()
+  }
+  LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+    viewModel.onHostPaused()
   }
 
   LaunchedEffect(state.message) {
@@ -370,21 +379,27 @@ private fun CameraPreview(
   }
 }
 
-/** 实时水印预览：位置/字号/颜色/底色与最终合成保持同一套配置。 */
+/**
+ * 实时水印预览：位置/字号/颜色/底色与最终合成保持同一套配置。
+ *
+ * 排版规则跟 [WatermarkPainter] 一致：标题居中加粗、下方横线（关闭标题时一起消失），
+ * 其余每行「名称左对齐 / 内容右对齐」，中间至少隔一个字。成片才是准的，这里只是近似。
+ */
 @Composable
 private fun WatermarkOverlay(
   settings: WatermarkSettings,
   point: GeoPoint?,
   modifier: Modifier = Modifier,
 ) {
-  val lines = settings.lines(point)
-  if (lines.isEmpty()) return
+  val content = settings.content(point)
+  if (content.isEmpty) return
   val panelColor =
     if (settings.color == WatermarkColor.BLACK) Color.White.copy(alpha = 0.75f)
     else Color.Black.copy(alpha = 0.45f)
   val shadow =
     if (settings.backdrop == WatermarkBackdrop.NONE) null
     else Shadow(color = Color.Black, offset = androidx.compose.ui.geometry.Offset(0f, 2f), blurRadius = 6f)
+  val tint = settings.color.toComposeColor()
 
   BoxWithConstraints(
     modifier = modifier.padding(Dimens.sm),
@@ -392,10 +407,21 @@ private fun WatermarkOverlay(
   ) {
     // 预览字号按可用宽度等比计算，与成片「图片宽度 × fraction」保持同一比例；
     // 写死 sp 在 1080p 与 4K 上差别明显，预览会误导。
-    val fontSize = (maxWidth.value * settings.fontSize.fraction).sp
+    val unit = (maxWidth.value * settings.fontSize.fraction).dp
+    val bodySize = unit.value.sp
+    val titleSize = bodySize * WatermarkLayout.TITLE_SCALE
+    val lineHeight = bodySize * WatermarkLayout.LINE_HEIGHT_FACTOR
+    val padding = unit * WatermarkLayout.PADDING_EM
+    val dividerGap = unit * WatermarkLayout.DIVIDER_GAP_EM
+    val dividerHeight = (unit * WatermarkLayout.DIVIDER_THICKNESS_EM).coerceAtLeast(1.dp)
+    val textStyle = LocalTextStyle.current.copy(shadow = shadow, lineHeight = lineHeight)
+
+    // 用固有宽度撑开整块：宽度取「最宽的一行（名称 + 1 字 + 内容）」与标题的较大者，
+    // 标题才能在水印范围内居中，各行内容才能对齐到同一条右边。
     Column(
       modifier =
         Modifier
+          .width(IntrinsicSize.Max)
           .then(
             if (settings.backdrop == WatermarkBackdrop.PANEL) {
               Modifier.background(panelColor, RoundedCornerShape(6.dp))
@@ -403,17 +429,42 @@ private fun WatermarkOverlay(
               Modifier
             }
           )
-          .padding(horizontal = 8.dp, vertical = 6.dp),
+          .padding(horizontal = padding, vertical = padding),
     ) {
-      lines.forEachIndexed { index, line ->
+      content.title?.let { title ->
         Text(
-          text = line,
-          color = settings.color.toComposeColor(),
-          fontSize = fontSize,
-          fontWeight =
-            if (index == 0 && settings.showTitle) FontWeight.Bold else FontWeight.Normal,
-          style = LocalTextStyle.current.copy(shadow = shadow),
+          text = title,
+          modifier = Modifier.fillMaxWidth(),
+          color = tint,
+          fontSize = titleSize,
+          lineHeight = titleSize * WatermarkLayout.LINE_HEIGHT_FACTOR,
+          fontWeight = FontWeight.Bold,
+          textAlign = TextAlign.Center,
+          style = textStyle,
         )
+        Spacer(Modifier.height(dividerGap))
+        Box(Modifier.fillMaxWidth().height(dividerHeight).background(tint))
+        Spacer(Modifier.height(dividerGap))
+      }
+      content.rows.forEach { row ->
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            text = row.label,
+            color = tint,
+            fontSize = bodySize,
+            style = textStyle,
+          )
+          Spacer(Modifier.width(unit))
+          Text(
+            text = row.value,
+            modifier = Modifier.weight(1f),
+            color = tint,
+            fontSize = bodySize,
+            maxLines = 1,
+            textAlign = TextAlign.End,
+            style = textStyle,
+          )
+        }
       }
     }
   }
@@ -526,13 +577,8 @@ private fun openAppSettings(context: Context) {
 private fun WatermarkPosition.toAlignment(): Alignment =
   when (this) {
     WatermarkPosition.TOP_LEFT -> Alignment.TopStart
-    WatermarkPosition.TOP_CENTER -> Alignment.TopCenter
     WatermarkPosition.TOP_RIGHT -> Alignment.TopEnd
-    WatermarkPosition.MIDDLE_LEFT -> Alignment.CenterStart
-    WatermarkPosition.MIDDLE_CENTER -> Alignment.Center
-    WatermarkPosition.MIDDLE_RIGHT -> Alignment.CenterEnd
     WatermarkPosition.BOTTOM_LEFT -> Alignment.BottomStart
-    WatermarkPosition.BOTTOM_CENTER -> Alignment.BottomCenter
     WatermarkPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
   }
 

@@ -49,13 +49,16 @@ class CameraWatermarkDeviceTest {
         color = WatermarkColor.WHITE,
         backdrop = WatermarkBackdrop.PANEL,
       )
-    val lines = settings.lines(GeoPoint(28.6829, 115.8582), LocalDate.of(2026, 11, 29))
-    assertEquals(4, lines.size)
+    val content = settings.content(GeoPoint(28.6829, 115.8582), LocalDate.of(2026, 11, 30))
+    assertEquals(4, content.rows.size)
+    assertEquals("南昌西站巡检", content.title)
 
     val painted = File(dir, "painted.jpg")
     val blank = File(dir, "blank.jpg")
-    assertTrue(WatermarkPainter.paint(source, painted, lines, settings))
-    assertTrue(WatermarkPainter.paint(source, blank, emptyList(), settings))
+    assertTrue(WatermarkPainter.paint(source, painted, content, settings))
+    assertTrue(
+      WatermarkPainter.paint(source, blank, WatermarkContent(title = null, rows = emptyList()), settings)
+    )
 
     val paintedBitmap = BitmapFactory.decodeFile(painted.absolutePath)
     val blankBitmap = BitmapFactory.decodeFile(blank.absolutePath)
@@ -92,9 +95,7 @@ class CameraWatermarkDeviceTest {
         showTitle = true,
         title = "巡检",
         showDate = true,
-        dateMode = WatermarkDateMode.FIXED,
-        fixedDate = LocalDate.of(2026, 5, 26),
-        dateFormat = WatermarkDateFormat.CN,
+        date = LocalDate.of(2026, 5, 26),
         showLocation = true,
         location = "南昌西站",
         showCoordinates = false,

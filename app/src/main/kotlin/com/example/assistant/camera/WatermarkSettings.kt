@@ -4,24 +4,36 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** 水印在画面里的九宫格位置。 */
+/** 水印在画面里的位置：只有四角。 */
 enum class WatermarkPosition(val label: String) {
   TOP_LEFT("左上"),
-  TOP_CENTER("上中"),
   TOP_RIGHT("右上"),
-  MIDDLE_LEFT("左中"),
-  MIDDLE_CENTER("居中"),
-  MIDDLE_RIGHT("右中"),
   BOTTOM_LEFT("左下"),
-  BOTTOM_CENTER("下中"),
   BOTTOM_RIGHT("右下"),
   ;
 
-  val row: Int
-    get() = ordinal / 3
+  val atTop: Boolean
+    get() = this == TOP_LEFT || this == TOP_RIGHT
 
-  val column: Int
-    get() = ordinal % 3
+  val atLeft: Boolean
+    get() = this == TOP_LEFT || this == BOTTOM_LEFT
+
+  companion object {
+    /** 旧版九宫格（上中/居中/下中…）的迁移：中列归左，中间行归下，保持原来的观感。 */
+    private val LEGACY: Map<String, WatermarkPosition> =
+      mapOf(
+        "TOP_CENTER" to TOP_LEFT,
+        "MIDDLE_LEFT" to BOTTOM_LEFT,
+        "MIDDLE_CENTER" to BOTTOM_LEFT,
+        "MIDDLE_RIGHT" to BOTTOM_RIGHT,
+        "BOTTOM_CENTER" to BOTTOM_LEFT,
+      )
+
+    val display: List<WatermarkPosition> = listOf(TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT)
+
+    fun fromStored(raw: String?): WatermarkPosition =
+      display.firstOrNull { it.name == raw } ?: LEGACY[raw] ?: BOTTOM_LEFT
+  }
 }
 
 /**
@@ -48,23 +60,31 @@ enum class WatermarkBackdrop(val label: String) {
   PANEL("半透明黑底"),
 }
 
-enum class WatermarkDateMode(val label: String) {
-  TODAY("当天"),
-  FIXED("指定日期"),
-}
-
-enum class WatermarkDateFormat(val label: String, val pattern: String) {
-  ISO("2026-11-29", "yyyy-MM-dd"),
-  CN("2026年11月29日", "yyyy年M月d日"),
-  SLASH("2026/11/29", "yyyy/MM/dd"),
-  MONTH_DAY("11月29日", "M月d日"),
-}
-
 /** 一次定位结果；不用 GMS 的 LatLng，避免和 Play Services 类型混淆。 */
 data class GeoPoint(
   val latitude: Double,
   val longitude: Double,
 )
+
+/** 水印里的一行：左侧项目名称 + 右侧项目内容。 */
+data class WatermarkRow(
+  val label: String,
+  val value: String,
+)
+
+/**
+ * 要画到图上的内容。
+ *
+ * 标题单独拿出来（居中 + 加粗 + 下方横线）；其余都是「名称 / 内容」两段式，
+ * 绘制时名称左对齐、内容右对齐。
+ */
+data class WatermarkContent(
+  val title: String?,
+  val rows: List<WatermarkRow>,
+) {
+  val isEmpty: Boolean
+    get() = title == null && rows.isEmpty()
+}
 
 /**
  * 水印配置（DataStore `camera_settings`）。
@@ -73,51 +93,58 @@ data class GeoPoint(
  */
 data class WatermarkSettings(
   val showTitle: Boolean = true,
-  val title: String = "",
+  val title: String = DEFAULT_TITLE,
   val showDate: Boolean = true,
-  val dateMode: WatermarkDateMode = WatermarkDateMode.TODAY,
-  val fixedDate: LocalDate? = null,
-  val dateFormat: WatermarkDateFormat = WatermarkDateFormat.ISO,
+  /** 水印上的日期；null 表示今天。 */
+  val date: LocalDate? = null,
   val showLocation: Boolean = true,
   val location: String = "",
+  /** 纬度和经度是两行，但只有一个开关。 */
   val showCoordinates: Boolean = true,
   val position: WatermarkPosition = WatermarkPosition.BOTTOM_LEFT,
   val fontSize: WatermarkFontSize = WatermarkFontSize.MEDIUM,
   val color: WatermarkColor = WatermarkColor.WHITE,
   val backdrop: WatermarkBackdrop = WatermarkBackdrop.SHADOW,
 ) {
-  /** 日期行文本；[showDate] 为 false 或指定日期为空时返回 null。 */
-  fun dateText(today: LocalDate = LocalDate.now()): String? {
-    if (!showDate) return null
-    val date = if (dateMode == WatermarkDateMode.TODAY) today else fixedDate
-    return date?.format(DateTimeFormatter.ofPattern(dateFormat.pattern, Locale.CHINA))
-  }
+  /** 日期行文本；[showDate] 为 false 时返回 null。 */
+  fun dateText(today: LocalDate = LocalDate.now()): String? =
+    if (!showDate) null else DATE_FORMATTER.format(date ?: today)
 
-  /** 按显示项拼出要画的行；没有可画内容时返回空列表。 */
-  fun lines(point: GeoPoint?, today: LocalDate = LocalDate.now()): List<String> =
-    buildList {
-      if (showTitle) {
-        title.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-      }
-      dateText(today)?.let { add(it) }
-      if (showLocation) {
-        location.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-      }
-      if (showCoordinates && point != null) {
-        add(String.format(Locale.US, "纬度 %.6f  经度 %.6f", point.latitude, point.longitude))
-      }
-    }
+  /** 按显示项拼出标题与各行；没有可画内容时 [WatermarkContent.isEmpty] 为真。 */
+  fun content(point: GeoPoint?, today: LocalDate = LocalDate.now()): WatermarkContent =
+    WatermarkContent(
+      title = if (showTitle) title.trim().ifEmpty { null } else null,
+      rows =
+        buildList {
+          dateText(today)?.let { add(WatermarkRow("日期", it)) }
+          if (showLocation) {
+            location.trim().ifEmpty { null }?.let { add(WatermarkRow("地点", it)) }
+          }
+          if (showCoordinates && point != null) {
+            add(WatermarkRow("纬度", String.format(Locale.US, "%.6f", point.latitude)))
+            add(WatermarkRow("经度", String.format(Locale.US, "%.6f", point.longitude)))
+          }
+        },
+    )
 
   /**
-   * 拍照前校验：显示标题/地点时不能为空，指定日期必须已选。
+   * 拍照前校验：显示标题/地点时不能为空。
    *
+   * 日期永远有值（未指定就取当天），不再需要校验。
    * 返回 null 表示可以拍；否则是给用户看的原因（拍照按钮会拦下并提示）。
    */
-  fun validate(today: LocalDate = LocalDate.now()): String? =
+  fun validate(): String? =
     when {
       showTitle && title.isBlank() -> "水印标题为空，请先填写标题或关闭「显示标题」"
       showLocation && location.isBlank() -> "水印地点为空，请先填写地点或关闭「显示地点」"
-      showDate && dateText(today) == null -> "水印日期为空，请选择具体日期"
       else -> null
     }
+
+  companion object {
+    /** 标题默认值：场地踏勘是主要用途。 */
+    const val DEFAULT_TITLE = "现场踏勘"
+
+    private val DATE_FORMATTER: DateTimeFormatter =
+      DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
+  }
 }

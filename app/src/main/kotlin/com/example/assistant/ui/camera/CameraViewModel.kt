@@ -39,6 +39,8 @@ data class CameraUiState(
   val askRecord: Boolean = false,
   val settingsOpen: Boolean = false,
   val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+  /** 分享已发起、还没回到本页；回来后才转成 [askRecord]。 */
+  val pendingAskRecord: Boolean = false,
 )
 
 /**
@@ -55,6 +57,9 @@ class CameraViewModel(
   private val today: () -> LocalDate = { LocalDate.now() },
 ) : ViewModel() {
   private val photosDir = File(appContext.filesDir, "photos")
+
+  /** 分享已拉起且本页确实被盖住过；用来区分「刚进页面」和「从分享回来」。 */
+  private var leftForShare = false
 
   private val _state = MutableStateFlow(CameraUiState())
   val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -103,7 +108,7 @@ class CameraViewModel(
   // ------------------------------------------------------------------ 拍照
 
   /** 拍照前校验；返回非 null 时 UI 直接提示，不启动快门。 */
-  fun captureBlocked(): String? = _state.value.settings.validate(today())
+  fun captureBlocked(): String? = _state.value.settings.validate()
 
   /** CameraX 的目标文件；拍完由 [onCaptured] 烧水印后删掉原图。 */
   fun newCaptureFile(): File {
@@ -113,7 +118,7 @@ class CameraViewModel(
 
   fun onCaptured(raw: File) {
     val settings = _state.value.settings
-    val error = settings.validate(today())
+    val error = settings.validate()
     if (error != null) {
       raw.delete()
       _state.update { it.copy(message = error) }
@@ -121,11 +126,11 @@ class CameraViewModel(
     }
     _state.update { it.copy(processing = true) }
     viewModelScope.launch {
-      val lines = settings.lines(_state.value.point, today())
+      val content = settings.content(_state.value.point, today())
       val target = File(photosDir, "现场拍照-${STAMP.format(LocalDateTime.now())}.jpg")
       val ok =
         withContext(Dispatchers.IO) {
-          WatermarkPainter.paint(raw, target, lines, settings)
+          WatermarkPainter.paint(raw, target, content, settings)
         }
       raw.delete()
       if (ok) {
@@ -140,7 +145,7 @@ class CameraViewModel(
             message = if (missingLocation) "定位未完成，水印已省略经纬度" else null,
           )
         }
-        Log.i(TAG, "captured ${target.name} lines=${lines.size}")
+        Log.i(TAG, "captured ${target.name} rows=${content.rows.size}")
       } else {
         _state.update { it.copy(processing = false, message = "照片保存失败，请重试") }
       }
@@ -179,12 +184,25 @@ class CameraViewModel(
             )
           }
       if (outcome.accepted) {
-        _state.update { it.copy(askRecord = true) }
+        // 分享面板刚拉起，还不算结束：等本页被盖住再回来（onHostResumed）时才问。
+        _state.update { it.copy(pendingAskRecord = true) }
       } else {
         _state.update { it.copy(message = "分享失败：${outcome.reason ?: "未知原因"}") }
       }
       Log.i(TAG, "share accepted=${outcome.accepted} file=${file.name}")
     }
+  }
+
+  /** 本页被分享面板或目标应用盖住：只有发起过分享才算「离开去分享」。 */
+  fun onHostPaused() {
+    if (_state.value.pendingAskRecord) leftForShare = true
+  }
+
+  /** 回到本页：分享已结束，这时才弹「是否录入新的工作记录」。 */
+  fun onHostResumed() {
+    if (!leftForShare || !_state.value.pendingAskRecord) return
+    leftForShare = false
+    _state.update { it.copy(pendingAskRecord = false, askRecord = true) }
   }
 
   /**
