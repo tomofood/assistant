@@ -55,7 +55,7 @@ class WatermarkSettingsTest {
   }
 
   @Test
-  fun `水印内容按标题 日期 地点 纬度 经度排列`() {
+  fun `水印内容按标题 日期 地点 经度 纬度排列`() {
     val settings = WatermarkSettings(title = "南昌西站巡检", location = "南昌西站")
     val content = settings.content(GeoPoint(28.6829, 115.8582), today)
     assertEquals("南昌西站巡检", content.title)
@@ -63,11 +63,29 @@ class WatermarkSettingsTest {
       listOf(
         "日期" to "2026年11月30日",
         "地点" to "南昌西站",
-        "纬度" to "28.682900",
-        "经度" to "115.858200",
+        "经度" to "115.858200°E",
+        "纬度" to "28.682900°N",
       ),
       content.rows.map { it.label to it.value },
     )
+  }
+
+  @Test
+  fun `经度在纬度的上一行`() {
+    val rows =
+      WatermarkSettings(showDate = false, showLocation = false)
+        .content(GeoPoint(28.6829, 115.8582), today)
+        .rows
+    assertEquals(listOf("经度", "纬度"), rows.map { it.label })
+  }
+
+  @Test
+  fun `南纬西经换算成方向单位且不带负号`() {
+    val rows =
+      WatermarkSettings(showTitle = false, showLocation = false, showDate = false)
+        .content(GeoPoint(-33.8688, -70.6693), today)
+        .rows
+    assertEquals(listOf("经度" to "70.669300°W", "纬度" to "33.868800°S"), rows.map { it.label to it.value })
   }
 
   @Test
@@ -86,7 +104,7 @@ class WatermarkSettingsTest {
   }
 
   @Test
-  fun `经纬度保留六位小数`() {
+  fun `经纬度保留六位小数并带方向`() {
     val settings =
       WatermarkSettings(
         showTitle = false,
@@ -95,7 +113,7 @@ class WatermarkSettingsTest {
         showCoordinates = true,
       )
     val rows = settings.content(GeoPoint(1.5, -0.25), today).rows
-    assertEquals(listOf("纬度" to "1.500000", "经度" to "-0.250000"), rows.map { it.label to it.value })
+    assertEquals(listOf("经度" to "0.250000°W", "纬度" to "1.500000°N"), rows.map { it.label to it.value })
   }
 
   @Test

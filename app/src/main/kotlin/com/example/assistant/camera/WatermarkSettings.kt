@@ -120,9 +120,10 @@ data class WatermarkSettings(
           if (showLocation) {
             location.trim().ifEmpty { null }?.let { add(WatermarkRow("地点", it)) }
           }
+          // 经度在上、纬度在下；数值带方向单位（东经/西经、北纬/南纬），不带负号。
           if (showCoordinates && point != null) {
-            add(WatermarkRow("纬度", String.format(Locale.US, "%.6f", point.latitude)))
-            add(WatermarkRow("经度", String.format(Locale.US, "%.6f", point.longitude)))
+            add(WatermarkRow("经度", coordinate(point.longitude, positive = "E", negative = "W")))
+            add(WatermarkRow("纬度", coordinate(point.latitude, positive = "N", negative = "S")))
           }
         },
     )
@@ -148,3 +149,7 @@ data class WatermarkSettings(
       DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
   }
 }
+
+/** 经纬度：6 位小数 + 方向单位，负值换算成西经/南纬，不写负号。 */
+private fun coordinate(value: Double, positive: String, negative: String): String =
+  String.format(Locale.US, "%.6f°%s", kotlin.math.abs(value), if (value < 0) negative else positive)
