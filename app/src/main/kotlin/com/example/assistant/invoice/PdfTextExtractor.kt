@@ -23,6 +23,15 @@ data class PdfTextVariant(
 )
 
 /**
+ * PDF 内嵌文件。12306 铁路电子发票把 `rai_issuer_*.xml` 放在 `/EmbeddedFiles` 里，
+ * 结构字段比票面文本完整；这里只读 XML，避免把图片等大文件载入内存。
+ */
+data class PdfEmbeddedFile(
+  val name: String,
+  val bytes: ByteArray,
+)
+
+/**
  * PDF 逐页文本。
  *
  * 文本**保留原样**：不替换 NUL、不归一化全角/`￥`、不拼回被分隔的数字 —— 这些属于
@@ -35,6 +44,8 @@ data class PdfText(
   val pageCount: Int,
   val pages: List<String>,
   val variants: List<PdfTextVariant> = emptyList(),
+  /** PDF 内嵌的 XML 文件；没有则为空。 */
+  val embeddedFiles: List<PdfEmbeddedFile> = emptyList(),
 ) {
   val text: String = pages.joinToString(separator = "\n")
 
@@ -73,27 +84,57 @@ class PdfTextExtractor(
   fun extract(file: File): PdfText? =
     runCatching {
         PDDocument.load(file).use { document ->
-          val stripper =
-            VariantCollectingStripper().apply {
-              setSortByPosition(this@PdfTextExtractor.sortByPosition)
-              // 不在页尾补换行，避免把空白算进长度
-              setPageEnd("")
-              setPageStart("")
-            }
-          val pages =
-            (1..document.numberOfPages).map { page ->
-              stripper.startPage = page
-              stripper.endPage = page
-              stripper.getText(document)
-            }
-          val variants =
-            stripper.groups
-              .map { (fontName, text) -> PdfTextVariant(fontName, text.toString()) }
-              .filter { it.text.isNotEmpty() }
-          PdfText(pageCount = document.numberOfPages, pages = pages, variants = variants)
+          // 内嵌 XML 先读：票面文本提取失败（字体/CMap 损坏）时仍能靠结构化字段。
+          val embeddedFiles = readEmbeddedFiles(document)
+          val extracted =
+            runCatching {
+                val stripper =
+                  VariantCollectingStripper().apply {
+                    setSortByPosition(this@PdfTextExtractor.sortByPosition)
+                    // 不在页尾补换行，避免把空白算进长度
+                    setPageEnd("")
+                    setPageStart("")
+                  }
+                val pages =
+                  (1..document.numberOfPages).map { page ->
+                    stripper.startPage = page
+                    stripper.endPage = page
+                    stripper.getText(document)
+                  }
+                val variants =
+                  stripper.groups
+                    .map { (fontName, text) -> PdfTextVariant(fontName, text.toString()) }
+                    .filter { it.text.isNotEmpty() }
+                pages to variants
+              }
+              .getOrDefault(emptyList<String>() to emptyList())
+          PdfText(
+            pageCount = document.numberOfPages,
+            pages = extracted.first,
+            variants = extracted.second,
+            embeddedFiles = embeddedFiles,
+          )
         }
       }
       .getOrNull()
+
+  /** 读取 PDF 的 `/EmbeddedFiles`，只保留 .xml；损坏或不可读的条目跳过。 */
+  private fun readEmbeddedFiles(document: PDDocument): List<PdfEmbeddedFile> =
+    runCatching {
+        val names =
+          document.documentCatalog.names?.embeddedFiles?.names
+            ?: return@runCatching emptyList()
+        names.entries
+          .filter { (name, _) -> name.endsWith(".xml", ignoreCase = true) }
+          .mapNotNull { (name, spec) ->
+            runCatching {
+                val bytes = spec.embeddedFile?.toByteArray() ?: return@runCatching null
+                PdfEmbeddedFile(name, bytes)
+              }
+              .getOrNull()
+          }
+      }
+      .getOrDefault(emptyList())
 
   /**
    * 收集「每个字体解出了什么」。

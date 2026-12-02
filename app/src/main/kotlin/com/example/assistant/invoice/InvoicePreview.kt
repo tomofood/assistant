@@ -67,15 +67,15 @@ data class InvoicePreview(
  *
  * OFD/XML 段由 [InvoiceMetadataReader] 读；PDF 段由 [InvoiceSummaryParser]（金额/日期/项目）
  * 与 [InvoiceNumberParser]（类型 1 号码）读：
- * - invoiceNumber：OFD/XML 的 `发票号码` 标签 → PDF 文件名 20 位数字 → PDF 全篇唯一 20 位数字；
- * - displayDate：OFD/XML 出行日期 → PDF 出行日期 → PDF 开票日期；
- * - amountCents：OFD/XML 结构化金额 → PDF 大写金额 → PDF 数字印证；
- * - seller / project：OFD/XML 优先，PDF 兜底。
+ * - invoiceNumber：OFD/XML 的 `发票号码` 标签 → PDF 内嵌 XML → PDF 文件名 20 位数字 → PDF 全篇唯一 20 位数字；
+ * - displayDate：OFD/XML 出行日期 → PDF 内嵌 XML 出行日期 → PDF 出行日期 → PDF 开票日期；
+ * - amountCents：OFD/XML 结构化金额 → PDF 内嵌 XML 金额 → PDF 大写金额 → PDF 数字印证；
+ * - seller / project：OFD/XML 优先 → PDF 内嵌 XML → PDF 文本兜底。
  */
 object InvoiceFieldPriority {
   const val INVOICE_NUMBER =
-    "OFD/XML 发票号码标签 → PDF 文件名 20 位数字 → 文件名旧版 12+8 → PDF 全篇唯一 20 位数字 → PDF 旧版 12+8"
-  const val DISPLAY_DATE = "OFD/XML 出行日期 → PDF 出行日期 → PDF 开票日期"
-  const val AMOUNT_CENTS = "OFD/XML 结构化金额 → PDF 大写金额 → PDF 数字印证"
-  const val SELLER_PROJECT = "OFD/XML 优先，PDF 兜底"
+    "OFD/XML 发票号码标签 → PDF 内嵌 XML → PDF 文件名 20 位数字 → 文件名旧版 12+8 → PDF 全篇唯一 20 位数字 → PDF 旧版 12+8"
+  const val DISPLAY_DATE = "OFD/XML 出行日期 → PDF 内嵌 XML 出行日期 → PDF 出行日期 → PDF 开票日期"
+  const val AMOUNT_CENTS = "OFD/XML 结构化金额 → PDF 内嵌 XML 金额 → PDF 大写金额 → PDF 数字印证"
+  const val SELLER_PROJECT = "OFD/XML 优先 → PDF 内嵌 XML → PDF 文本兜底"
 }

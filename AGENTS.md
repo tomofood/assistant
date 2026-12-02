@@ -50,6 +50,7 @@
 - 发票管理模块的金额裁决（三层裁决、CMap 印证）不要“优化”逻辑，先跑回归样本。
 - 改分组规则先改 `InvoiceGrouperTest`（14 例）并跑通；规则以本文件为准，代码与文档不一致时先停下确认，不许自行扩类型。
 - OFD/XML 字段只经 `InvoiceMetadataReader` 读。**OFD/XML 优先、PDF 兜底**：OFD/XML 读到的字段不覆盖，为 null 的才用 PDF 补（号码：文件名 → PDF 唯一 20 位；金额：大写为主、数字印证；日期：开票日期；销售方：PDF 名称）。类型 1 与纯视觉 OFD 的五字段全部从 PDF 取，PDF 也取不到则 null，不猜。
+- 12306 新版只有 PDF 时，PDF `/EmbeddedFiles` 里的 `rai_issuer_*.xml` 交给同一 `InvoiceMetadataReader.readEmbeddedXml`；优先级 OFD/XML → PDF 内嵌 XML → PDF 文本，内嵌 XML 只补 null。只认 `rai_issuer_*.xml`，多个候选不猜；XML 不可读时回落 PDF 文本。
 - 数电票判定只看 `InvoiceFallback.isDigitalInvoice`：`parsedFrom != null` 且销售方不是 `12306` 且 OFD/XML 真的给出号码或价税合计。**纯视觉 OFD**（只有 `OFD.xml` + `Content.xml` + 图片）读出来全 null，必须按类型 1 走 PDF，否则五字段全空且项目会被误套餐饮兜底（2026-11-29 滴滴样本）。
 - `project` 兜底（三层）：PDF 明细栏取 `*分类*品名` 优先（明细名可跨**一个**空行续行，分栏版式会在中间插空行；连续两个空行视为结束；明细名的分类段必须含汉字，密码区密文不当作明细名）；数电票 OFD/XML 无「项目名称」语义字段且 PDF 取不到时，用 `*生产生活服务*餐饮费`；**非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送），同样用该固定值兜底，否则保持 null。`CateringKeywords` 是唯一词表，`ReimbursementCategory.DINING_KEYWORDS` 直接引用它。同名不视为重复，报销模块可手动改备注区分。
 - 未识别字段日志：只在**打包流程结束时**写 `files/logs/未识别字段-YYYYMMDD-HHmmss.csv`（UTF-8 BOM + CRLF + RFC 4180 转义），保留最近 10 份；扫描后不写中间态。列固定为 `文件名,邮件标题,邮件日期,未识别字段,处理方法`，处理方法是「手动补全 / 已放弃 / 仍缺失 / 未打包」之一。缺失字段必须用**扫描结束时**的快照（打包后已被补全），不要事后重算。邮件标题/日期来自 `InvoicePreview.mailSubject` / `mailDate`，只在 `downloadAttachments` 回填（reuse 分支也要 copy 回填）。日志**自动落盘**，写成功后发票首页弹 Snackbar「发现 N 张发票共 M 个字段未识别，日志已保存」，点「查看」用 FileProvider + `ACTION_VIEW`（`text/csv`）直接打开；无 CSV 查看器时退化为系统分享。导出仍是可选操作，走 `ShareCoordinator`（`text/csv`），不导出也保留在私有目录。
@@ -83,7 +84,7 @@
 | `ui/main`, `ui/invoice`, `ui/reimbursement`, `ui/records`, `ui/camera`, `ui/settings` | Compose 页面 + ViewModel；**无 DI 框架**，ViewModel 用 `from(context)` 手工装配 |
 | `ui/components` | 共享组件：`AppScaffold` / `FilterCard` / `BatchToolbar` / `ListHeader` / `RecordRow` / `DataTable` / `TotalBar` / `AppDialogs` / `DatePickers` / `MonthCalendar` / `CloudBackupDialog` / `ButtonIcon` |
 | `mail/` | `InvoiceScanner` 编排：IMAP 连接、取邮件、下载、调用各解析器、临时文件生命周期 |
-| `invoice/` | 纯 Kotlin 领域层（可 JVM 直测）：分组、元数据、PDF 文本、金额/号码裁决、补全、打包、餐饮词表、未识别字段日志 |
+| `invoice/` | 纯 Kotlin 领域层（可 JVM 直测）：分组、元数据（OFD/XML + PDF 内嵌 XML）、PDF 文本、金额/号码裁决、补全、打包、餐饮词表、未识别字段日志 |
 | `reimbursement/` | 报销领域层（纯 Kotlin）：记录模型、种类关键词、按 key 去重导入、导出 |
 | `records/` | 工作记录领域层（纯 Kotlin）：记录模型、筛选/合计、候选、导入、导出与模板 |
 | `camera/` | 现场拍照：`WatermarkSettings`（DataStore `camera_settings`）、`WatermarkLayout`（九宫格）、`WatermarkPainter`（Bitmap 合成 + EXIF 摆正）、`LocationProvider`（LocationManager） |
@@ -148,7 +149,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 55 个测试类 / 354 个 @Test / 3 个 @Ignore）
+# JVM 单测（全量，当前 55 个测试类 / 356 个 @Test / 3 个 @Ignore）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -190,6 +191,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | `CateringPdfDeviceTest` | `assistant.catering` | 读 `files/catering/` 3 张餐饮票 |
 | `RegressionSampleDeviceTest` | `assistant.regression` | 582.00 / 106.00 金额回归 |
 | `PdfTextDumpTest` | `assistant.pdf` | 全文 dump 到 `files/pdftext/` |
+| `PdfEmbeddedDeviceTest` | `assistant.pdf.embedded` | 合成带内嵌铁路 XML 的 PDF，验证读出 `/EmbeddedFiles` 并解析五字段 |
 | `InboxStructureDumpTest` | `assistant.dump` | 只读邮件/附件结构诊断 |
 | `TempLifecycleDeviceTest` | `assistant.lifecycle` | beginRun/endRun/90 秒删/冷启动 prune |
 | `FetchBatchBenchmarkTest` | `assistant.bench` | 单个 UID vs 每 5 个一批 FETCH 往返基准 |
@@ -266,3 +268,4 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | 三十六 | 2026-11-27 | 餐饮票项目兜底（`CateringKeywords` 与报销种类共用词表）、未识别字段 CSV 日志 + 可选导出、地点列 100→112dp |
 | 三十七 | 2026-11-29 | 现场拍照（CameraX + 水印四角/字号/颜色/底板；分享后询问录入工作记录，企业名取水印地点）；未识别字段日志自动保存 + 点「查看」打开 CSV；明细名跨空行续行（邮件1 项目补全） |
 | 四十 | 2026-12-02 | 旧版发票 12+8 号码、空格日期、密码区项目过滤；记录备份切 IO；拍照分享后不再询问录入；模板合计行开关（默认关闭） |
+| 四十一 | 2026-12-02 | 12306 新版仅 PDF：读取 `/EmbeddedFiles` 内嵌 `rai_issuer_*.xml`，补齐销售方/项目/出行日期/金额 |

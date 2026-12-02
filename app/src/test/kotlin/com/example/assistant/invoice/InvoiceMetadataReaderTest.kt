@@ -41,6 +41,31 @@ class InvoiceMetadataReaderTest {
   }
 
   @Test
+  fun `PDF 内嵌铁路 XML 与 OFD 内的解析一致`() {
+    val metadata =
+      reader.readEmbeddedXml(
+        "pdf-embedded:rai_issuer_20261202_26349130926002396202.xml",
+        RAIL_XML.toByteArray(Charsets.UTF_8),
+      )!!
+
+    assertEquals("26369125403002090091", metadata.invoiceNumber)
+    assertEquals(LocalDate.of(2026, 6, 11), metadata.displayDate)
+    assertEquals(13300, metadata.amountCents)
+    assertEquals("车票：南昌西-安庆", metadata.project)
+    assertEquals("12306", metadata.seller)
+    assertTrue(
+      metadata.sources.getValue(InvoiceMetadataReader.FIELD_AMOUNT_CENTS).startsWith("pdf-embedded:")
+    )
+  }
+
+  @Test
+  fun `PDF 内嵌 XML 无可识别字段时返回 null`() {
+    assertNull(
+      reader.readEmbeddedXml("pdf-embedded:empty.xml", "<root/>".toByteArray(Charsets.UTF_8))
+    )
+  }
+
+  @Test
   fun `铁路票缺出行日期时回落到开票日期`() {
     val xml = RAIL_XML.replace("<rai:TravelDate contextRef=\"c1\">2026-06-11</rai:TravelDate>", "")
     val ofd = ofdOf(

@@ -19,6 +19,7 @@ import org.xml.sax.InputSource
  *
  * 只读结构化字段，不解析 PDF、不算金额、不做裁决：
  * - 铁路电子客票（12306）：OFD 内 `Doc_0/Attachs/rai_issuer_*.xml` 的 XBRL 字段；
+ *   新版只有 PDF 时，同一个 XML 藏在 PDF 的 `/EmbeddedFiles`，经 [readEmbeddedXml] 走同一套解析；
  *   销售方固定 [RAILWAY_SELLER]，项目名为「车票：出发站-到达站」；
  * - 数电票 OFD：`OFD.xml` 的 `CustomData`（号码/日期/金额），销售方与价税合计经
  *   `Tags/CustomTag.xml` 的 `ObjectRef` 回到页面 `TextObject` 取文本；
@@ -44,6 +45,15 @@ class InvoiceMetadataReader {
       }
     }.getOrNull()
   }
+
+  /**
+   * 解析 PDF 内嵌的 XML（12306 铁路电子客票的 `rai_issuer_*.xml`）。
+   *
+   * [displayName] 只用于 sources/日志，建议传 `pdf-embedded:<文件名>`。
+   * XML 里一个可识别字段都没有时返回 null，交给 PDF 文本兜底。
+   */
+  fun readEmbeddedXml(displayName: String, bytes: ByteArray): InvoiceMetadata? =
+    runCatching { readXml(bytes, displayName).takeUnless { it.isEmpty } }.getOrNull()
 
   private fun readOfd(file: File): InvoiceMetadata? =
     ZipFile(file).use { zip ->

@@ -40,6 +40,9 @@ enum class AmountSource {
 enum class SellerSource {
   /** 从 PDF 文本的销售方栏提取（只用于类型 1；取不到为 null，不猜）。 */
   PDF,
+
+  /** 从 PDF 内嵌 XML 读取（12306 铁路 XBRL）；结构字段优先于票面文本。 */
+  PDF_EMBEDDED,
 }
 
 /**
