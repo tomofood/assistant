@@ -31,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -129,6 +130,7 @@ fun ExportTemplatesScreen(viewModel: ExportTemplatesViewModel, onBack: () -> Uni
         TemplateEditor(
           draft = draft,
           onName = viewModel::updateName,
+          onShowTotals = viewModel::updateShowTotals,
           onColumnEdit = { index, column ->
             columnIndex = index
             columnDraft = column
@@ -235,6 +237,7 @@ private fun TemplateList(
 private fun TemplateEditor(
   draft: ExportTemplateDraft,
   onName: (String) -> Unit,
+  onShowTotals: (Boolean) -> Unit,
   onColumnEdit: (Int, TemplateColumn) -> Unit,
   onAddColumn: () -> Unit,
   onMove: (Int, Int) -> Unit,
@@ -248,6 +251,13 @@ private fun TemplateEditor(
       label = { Text("模板名（即导出文件名，不含 .xlsx）") },
       singleLine = true,
     )
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text("显示合计行", modifier = Modifier.weight(1f))
+      Switch(checked = draft.showTotals, onCheckedChange = onShowTotals)
+    }
     draft.error?.let {
       Text(
         it,

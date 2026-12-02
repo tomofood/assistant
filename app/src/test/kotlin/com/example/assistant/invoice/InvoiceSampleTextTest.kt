@@ -70,6 +70,27 @@ class InvoiceSampleTextTest {
   }
 
   @Test
+  fun `旧版发票代码加号码、空格日期与密文项目都能识别`() {
+    val text = sample("mail3.txt")
+    val summary = parser.parse(text)
+
+    assertEquals(3900, summary.amountCents)
+    assertEquals(AmountSource.UPPER, summary.amountSource)
+    assertEquals(LocalDate.of(2026, 12, 1), summary.displayDate)
+    assertEquals("上海华铁旅客服务有限公司", summary.seller)
+
+    val number = numberParser.parse("031002500111_13061331.pdf", text)
+    assertEquals("03100250011113061331", number.invoiceNumber)
+    assertEquals(InvoiceNumberSource.FILE_NAME, number.source)
+
+    // 密码区密文也含星号，项目必须跳过它们，取真正的明细名。
+    assertEquals(
+      "*方便食品*(长沙南)39元香菇蒸肉",
+      parser.resolveProject(text, digitalInvoice = false, seller = summary.seller),
+    )
+  }
+
+  @Test
   fun `明细名最多跨一个空行续行`() {
     assertEquals(
       listOf("*方便食品*红烧肉虾仁套餐(南昌西热链)"),

@@ -173,7 +173,9 @@ class InvoiceSummaryParser {
     var index = 0
     while (index < lines.size) {
       val line = lines[index].trim()
-      val head = ITEM_TOKEN.find(line)
+      // 密码区密文也常带星号（如「*/69889><//+*32>+9<7757」），
+      // 分类段必须含汉字才认，避免把密文当明细名。
+      val head = ITEM_TOKEN.find(line)?.takeIf { hasChineseCategory(it.value) }
       if (head == null) {
         index++
         continue
@@ -400,6 +402,14 @@ class InvoiceSummaryParser {
   private fun yuanOf(cents: Int): String =
     BigDecimal.valueOf(cents.toLong(), 2).toPlainString()
 
+  /** 明细名的分类段（两个星号之间）至少含一个汉字；密码区密文不含汉字。 */
+  private fun hasChineseCategory(item: String): Boolean {
+    val first = item.indexOf('*')
+    val second = item.indexOf('*', startIndex = first + 1)
+    if (first < 0 || second <= first) return false
+    return item.substring(first + 1, second).any { it.code in 0x4E00..0x9FFF }
+  }
+
   private fun isItemContinuation(line: String): Boolean {
     if (line.isEmpty() || line.length > 12) return false
     if (line.any { it.isDigit() || it == '*' || it == ' ' || it == '\t' }) return false
@@ -573,6 +583,8 @@ class InvoiceSummaryParser {
       listOf(
         Regex("""(\d{4})年(\d{1,2})月(\d{1,2})日"""),
         Regex("""(\d{4})-(\d{1,2})-(\d{1,2})"""),
+        // 旧版电子发票常把开票日期排版成「2026  12  01」；只允许单行空格，避免跨行拼数。
+        Regex("""(?<!\d)((?:19|20)\d{2})[ \t]+(\d{1,2})[ \t]+(\d{1,2})(?!\d)"""),
       )
 
     private val DECIMAL_PLAIN = Regex("""\d+\.\d{1,2}""")

@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -89,15 +88,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * 现场拍照页：CameraX 取景 + 实时水印预览 → 拍照 → 合成水印 → 预览确认 → 分享。
- *
- * 分享面板拉起后由 ViewModel 置 `askRecord`，这里弹「是否录入新的工作记录」；
- * 选「是」通过 [onCreateRecord] 把水印地点交给工作记录模块（企业名称预填）。
  */
 @Composable
-fun CameraScreen(
-  viewModel: CameraViewModel,
-  onCreateRecord: (location: String) -> Unit,
-) {
+fun CameraScreen(viewModel: CameraViewModel) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
@@ -132,15 +125,10 @@ fun CameraScreen(
     }
   }
 
-  // 从系统设置返回时重新判断权限，授权后不用重启 App；
-  // 分享面板/目标应用盖住本页时会先 ON_PAUSE，回来后 ON_RESUME 才算分享结束。
+  // 从系统设置返回时重新判断权限，授权后不用重启 App。
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     hasCamera = hasPermission(context, Manifest.permission.CAMERA)
     hasLocation = hasLocationPermission(context)
-    viewModel.onHostResumed()
-  }
-  LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
-    viewModel.onHostPaused()
   }
 
   LaunchedEffect(state.message) {
@@ -222,31 +210,6 @@ fun CameraScreen(
     )
   }
 
-  if (state.askRecord) {
-    AlertDialog(
-      onDismissRequest = viewModel::dismissAskRecord,
-      title = { Text("分享完成") },
-      text = {
-        Text(
-          "是否录入新的工作记录？企业名称将填入水印地点：${
-            state.settings.location.ifBlank { "（地点为空）" }
-          }"
-        )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            val location = state.settings.location
-            viewModel.dismissAskRecord()
-            onCreateRecord(location)
-          }
-        ) { Text("是") }
-      },
-      dismissButton = {
-        TextButton(onClick = viewModel::dismissAskRecord) { Text("否") }
-      },
-    )
-  }
 }
 
 // ------------------------------------------------------------------ 取景

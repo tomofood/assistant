@@ -30,16 +30,21 @@ data class InvoiceNumberResult(
  * 优先级（README §4.3 的字段契约）：
  * 1. **文件名里的 20 位数字** —— 平台导出的文件名形如
  *    `dzfp_26364000000064324231_销售方_20260716162432.pdf`，号码是直接可信的；
- * 2. **PDF 全文唯一的 20 位数字** —— 文件名没有号码时（如 `滴滴电子发票.pdf`）从票面取，
+ * 2. **文件名里的旧版 12+8** —— 如 `031002500111_13061331.pdf`，合并成 20 位；
+ * 3. **PDF 全文唯一的 20 位数字** —— 文件名没有号码时（如 `滴滴电子发票.pdf`）从票面取，
  *    只有恰好一个不同值时才采信；
- * 3. 都不满足 → `null`。
+ * 4. **PDF 全文唯一的旧版 12+8** —— 文件名被改过时从票面取；
+ * 5. 都不满足 → `null`。
  *
  * 多个不同号码一律不猜：文件名有多个时记 warning 并退到 PDF；PDF 也有多个时返回 null
  * 并记 warning，等人工确认。号码错比号码空更糟 —— 报销统计以号码为身份键。
  *
- * 只认**连续** 20 位数字（`(?<!\d)\d{20}(?!\d)`），不把被空格/NUL 分开的数字拼起来：
+ * 数电票只认**连续** 20 位数字（`(?<!\d)\d{20}(?!\d)`），不把被空格/NUL 分开的数字拼起来：
  * 拼数字会把相邻两栏的无关数字粘成一个不存在的号码，与「不猜」的原则冲突。
- * 今天提取到的票面号码都是连续串；若将来遇到被字形分隔的票面，另开一轮处理。
+ *
+ * 旧版增值税电子普通发票另行处理：票面是 12 位「发票代码」+ 8 位「发票号码」，
+ * 按顺序拼成 20 位（如 `031002500111` + `13061331`）。代码与号码之间只允许
+ * `_`、`-` 或空白，且仍只在唯一时采信；这是有明确语义的旧版格式，不是通用拼数。
  */
 class InvoiceNumberParser(
   /** 归一化沿用 [InvoiceSummaryParser.normalize]：全角数字 → 半角、NUL → 空格、`￥` → `¥`。 */
@@ -65,6 +70,20 @@ class InvoiceNumberParser(
       warnings +=
         "文件名里有 ${fromName.size} 个不同的 20 位数字（${fromName.joinToString("、")}），" +
           "无法确定哪个是发票号码，改用 PDF 全文"
+    } else {
+      val legacyFromName = legacyNumbers(fileName)
+      if (legacyFromName.size == 1) {
+        return InvoiceNumberResult(
+          invoiceNumber = legacyFromName[0],
+          source = InvoiceNumberSource.FILE_NAME,
+          candidates = legacyFromName,
+        )
+      }
+      if (legacyFromName.size > 1) {
+        warnings +=
+          "文件名里有 ${legacyFromName.size} 个不同的旧版发票代码+号码组合" +
+            "（${legacyFromName.joinToString("、")}），无法确定哪个是发票号码，改用 PDF 全文"
+      }
     }
 
     val fromText = numbersIn(pdfText)
@@ -76,7 +95,25 @@ class InvoiceNumberParser(
           candidates = fromText,
           warnings = warnings,
         )
-      0 -> InvoiceNumberResult(warnings = warnings)
+      0 -> {
+        val legacyFromText = legacyNumbers(pdfText)
+        when (legacyFromText.size) {
+          1 ->
+            InvoiceNumberResult(
+              invoiceNumber = legacyFromText[0],
+              source = InvoiceNumberSource.PDF_TEXT,
+              candidates = legacyFromText,
+              warnings = warnings,
+            )
+          0 -> InvoiceNumberResult(warnings = warnings)
+          else -> {
+            warnings +=
+              "PDF 全文有 ${legacyFromText.size} 个不同的旧版发票代码+号码组合" +
+                "（${legacyFromText.joinToString("、")}），无法确定哪个是发票号码，号码留空待人工确认"
+            InvoiceNumberResult(candidates = legacyFromText, warnings = warnings)
+          }
+        }
+      }
       else -> {
         warnings +=
           "PDF 全文有 ${fromText.size} 个不同的 20 位数字（${fromText.joinToString("、")}），" +
@@ -98,8 +135,26 @@ class InvoiceNumberParser(
     return NUMBER.findAll(text).map { it.value }.distinct().toList()
   }
 
+  /**
+   * 旧版号码：12 位发票代码 + 8 位发票号码，按顺序拼成 20 位（按出现顺序去重）。
+   *
+   * 只接受代码与号码之间是 `_`、`-` 或空白，防止把两段无关数字任意拼接。
+   * 文件名（`031002500111_13061331.pdf`）与 PDF 文本（两行相邻）都能命中。
+   */
+  fun legacyNumbers(raw: String?): List<String> {
+    val text = normalizer.normalize(raw.orEmpty())
+    if (text.isEmpty()) return emptyList()
+    return LEGACY_NUMBER.findAll(text)
+      .map { match -> match.groupValues[1] + match.groupValues[2] }
+      .distinct()
+      .toList()
+  }
+
   private companion object {
     /** 20 位号码：前后都不能紧邻数字，否则会把更长的数字串截成 20 位。 */
     private val NUMBER = Regex("""(?<!\d)\d{20}(?!\d)""")
+
+    /** 旧版：12 位发票代码 + 分隔符 + 8 位发票号码；分隔符只允许下划线、短横线或空白。 */
+    private val LEGACY_NUMBER = Regex("""(?<!\d)(\d{12})[\s_-]+(\d{8})(?!\d)""")
   }
 }

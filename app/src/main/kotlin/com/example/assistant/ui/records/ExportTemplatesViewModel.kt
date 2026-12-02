@@ -22,6 +22,7 @@ data class ExportTemplateDraft(
   val originalIndex: Int? = null,
   val name: String = "",
   val columns: List<TemplateColumn> = emptyList(),
+  val showTotals: Boolean = false,
   val error: String? = null,
 )
 
@@ -102,6 +103,7 @@ class ExportTemplatesViewModel(
             originalIndex = index,
             name = template.name,
             columns = template.columns,
+            showTotals = template.showTotals,
           ),
         message = null,
       )
@@ -112,6 +114,10 @@ class ExportTemplatesViewModel(
     _state.update { current ->
       current.copy(draft = current.draft?.copy(name = name, error = null))
     }
+  }
+
+  fun updateShowTotals(show: Boolean) {
+    _state.update { current -> current.copy(draft = current.draft?.copy(showTotals = show)) }
   }
 
   fun addColumn(column: TemplateColumn) {
@@ -166,7 +172,12 @@ class ExportTemplatesViewModel(
   fun save(closeAfter: Boolean = false, onSuccess: (() -> Unit)? = null) {
     val current = _state.value
     val draft = current.draft ?: return
-    val template = ExportTemplate(name = draft.name.trim(), columns = draft.columns)
+    val template =
+      ExportTemplate(
+        name = draft.name.trim(),
+        columns = draft.columns,
+        showTotals = draft.showTotals,
+      )
     val error =
       ExportTemplateValidation.validate(
         template = template,

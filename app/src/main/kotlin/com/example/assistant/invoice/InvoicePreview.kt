@@ -73,7 +73,8 @@ data class InvoicePreview(
  * - seller / project：OFD/XML 优先，PDF 兜底。
  */
 object InvoiceFieldPriority {
-  const val INVOICE_NUMBER = "OFD/XML 发票号码标签 → PDF 文件名 20 位数字 → PDF 全篇唯一 20 位数字"
+  const val INVOICE_NUMBER =
+    "OFD/XML 发票号码标签 → PDF 文件名 20 位数字 → 文件名旧版 12+8 → PDF 全篇唯一 20 位数字 → PDF 旧版 12+8"
   const val DISPLAY_DATE = "OFD/XML 出行日期 → PDF 出行日期 → PDF 开票日期"
   const val AMOUNT_CENTS = "OFD/XML 结构化金额 → PDF 大写金额 → PDF 数字印证"
   const val SELLER_PROJECT = "OFD/XML 优先，PDF 兜底"

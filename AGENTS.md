@@ -46,14 +46,15 @@
 
 ## 修改规则
 - 改金额解析、日期筛选、Excel 导出、OSS 签名逻辑前，必须先让对应测试通过。
+- 工作记录/报销的云端备份与恢复是阻塞 `HttpURLConnection`，ViewModel 里必须 `withContext(ioDispatcher)`；不要在主线程序列化或联网。
 - 发票管理模块的金额裁决（三层裁决、CMap 印证）不要“优化”逻辑，先跑回归样本。
 - 改分组规则先改 `InvoiceGrouperTest`（14 例）并跑通；规则以本文件为准，代码与文档不一致时先停下确认，不许自行扩类型。
 - OFD/XML 字段只经 `InvoiceMetadataReader` 读。**OFD/XML 优先、PDF 兜底**：OFD/XML 读到的字段不覆盖，为 null 的才用 PDF 补（号码：文件名 → PDF 唯一 20 位；金额：大写为主、数字印证；日期：开票日期；销售方：PDF 名称）。类型 1 与纯视觉 OFD 的五字段全部从 PDF 取，PDF 也取不到则 null，不猜。
 - 数电票判定只看 `InvoiceFallback.isDigitalInvoice`：`parsedFrom != null` 且销售方不是 `12306` 且 OFD/XML 真的给出号码或价税合计。**纯视觉 OFD**（只有 `OFD.xml` + `Content.xml` + 图片）读出来全 null，必须按类型 1 走 PDF，否则五字段全空且项目会被误套餐饮兜底（2026-11-29 滴滴样本）。
-- `project` 兜底（三层）：PDF 明细栏取 `*分类*品名` 优先（明细名可跨**一个**空行续行，分栏版式会在中间插空行；连续两个空行视为结束）；数电票 OFD/XML 无「项目名称」语义字段且 PDF 取不到时，用 `*生产生活服务*餐饮费`；**非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送），同样用该固定值兜底，否则保持 null。`CateringKeywords` 是唯一词表，`ReimbursementCategory.DINING_KEYWORDS` 直接引用它。同名不视为重复，报销模块可手动改备注区分。
+- `project` 兜底（三层）：PDF 明细栏取 `*分类*品名` 优先（明细名可跨**一个**空行续行，分栏版式会在中间插空行；连续两个空行视为结束；明细名的分类段必须含汉字，密码区密文不当作明细名）；数电票 OFD/XML 无「项目名称」语义字段且 PDF 取不到时，用 `*生产生活服务*餐饮费`；**非数电票**若销售方或文件名命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送），同样用该固定值兜底，否则保持 null。`CateringKeywords` 是唯一词表，`ReimbursementCategory.DINING_KEYWORDS` 直接引用它。同名不视为重复，报销模块可手动改备注区分。
 - 未识别字段日志：只在**打包流程结束时**写 `files/logs/未识别字段-YYYYMMDD-HHmmss.csv`（UTF-8 BOM + CRLF + RFC 4180 转义），保留最近 10 份；扫描后不写中间态。列固定为 `文件名,邮件标题,邮件日期,未识别字段,处理方法`，处理方法是「手动补全 / 已放弃 / 仍缺失 / 未打包」之一。缺失字段必须用**扫描结束时**的快照（打包后已被补全），不要事后重算。邮件标题/日期来自 `InvoicePreview.mailSubject` / `mailDate`，只在 `downloadAttachments` 回填（reuse 分支也要 copy 回填）。日志**自动落盘**，写成功后发票首页弹 Snackbar「发现 N 张发票共 M 个字段未识别，日志已保存」，点「查看」用 FileProvider + `ACTION_VIEW`（`text/csv`）直接打开；无 CSV 查看器时退化为系统分享。导出仍是可选操作，走 `ShareCoordinator`（`text/csv`），不导出也保留在私有目录。
 - PDF 文本只经 `PdfTextExtractor` 提取；提取层不做归一化（NUL、全角、`¥` 原样保留），归一化与金额裁决只在 `InvoiceSummaryParser`。
-- `invoiceNumber`：有 OFD/XML 号码就以它为准；OFD/XML 没给号码（含纯视觉 OFD、类型 1）走 `InvoiceNumberParser`，优先级为**文件名 20 位数字 → PDF 全文唯一的 20 位数字 → null**。多个不同 20 位数字一律不猜（文件名多个就退到 PDF，PDF 也多个就留 null 并写 warning）。只认**连续** 20 位数字，不把被空格/NUL 分开的数字拼起来。
+- `invoiceNumber`：有 OFD/XML 号码就以它为准；OFD/XML 没给号码（含纯视觉 OFD、类型 1）走 `InvoiceNumberParser`，优先级为**文件名 20 位数字 → 文件名 12 位发票代码+8 位号码 → PDF 全文唯一的 20 位数字 → PDF 旧版 12+8 → null**。多个不同 20 位数字一律不猜（文件名多个就退到 PDF，PDF 也多个就留 null 并写 warning）。数电票只认**连续** 20 位数字，不把被空格/NUL 分开的数字拼起来；旧版发票的 12 位代码与 8 位号码之间只允许 `_`/`-`/空白，按顺序拼成 20 位，仍只在唯一时采信。
 - 「CMap 读数」只能来自 `PdfTextExtractor` 的 `PdfText.variants`（按字体分组）；不要在 parser 里另开 PDF 解析。
 - 金额裁决口径（第六轮定稿、第七轮补 ①，不要自行改）：
   - 判据是「一个大写金额 + 该金额能在全文数字里找到」；数字池 = `\d+\.\d{2}` ∪ 带 `¥` 的数字；
@@ -134,6 +135,7 @@
 - 替换前必须写 `records.before-import.json` 快照；替换用 `@Transaction` 清空 + 插入，失败回滚；可导入行为空时禁止清空本地。
 - 合并去重：日期 + 企业 + 地点 + 类别 + 事由 + 费用 + 备注七字段完全相同视为重复并跳过，任一项不同保留；文件无 id 列，不要为了“按 id 去重”去改导出格式。
 - `.xls` 与加密工作簿按 OLE 头（`D0 CF 11 E0`）拒绝，不能当普通 zip 解析。
+- 导出模板的 `showTotals` 控制末行合计，**默认关闭**；导入端仍跳过旧文件里的「合计 / 共 N 条」行。
 
 ## 工程基线（2026-11-18 建立，2026-11-25 更新）
 - 真机：HUAWEI E-AL00 / Android 10，IMAP 探针与全链路验证通过。
@@ -146,7 +148,7 @@
 ## 常用命令
 
 ```bash
-# JVM 单测（全量，当前 55 个测试类 / 336 个 @Test / 3 个 @Ignore）
+# JVM 单测（全量，当前 55 个测试类 / 354 个 @Test / 3 个 @Ignore）
 ./gradlew testDebugUnitTest
 
 # 单个测试类 / 单个方法
@@ -217,8 +219,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 - 水印项：标题（默认「现场踏勘」，开启显示时必填）、日期（固定格式 `2026年11月30日`，默认今天，点日期框用日历选）、地点（开启显示时必填）、经纬度（`LocationManager` 自动定位，6 位小数 + 方向单位 `°E/°W`、`°N/°S`，负数换算成西经/南纬不写负号；经度在上、纬度在下，两行共用一个开关，取不到时一起隐藏，不写假坐标）。
 - 布局：只有四角（左上 / 右上 / 左下 / 右下，2×2 排）、字号（按成品宽度 3.2% / 4.2% / 5.5%）、白/黑/黄、无/描边阴影/半透明底板。**不做字体族切换**（2026-11-29 确认只要字号/颜色/描边底板）。
 - 排版（2026-11-30 定稿）：块宽取「最宽一行（名称 + 至少 1 字 + 内容）」与标题的较大者；标题水平居中、字号 1.2 倍、下方一条与块同宽的横线（关闭标题时横线一起消失）；其余每行名称左对齐、内容右对齐，行距 1.15 倍。几何在 `WatermarkLayout.block`，成片按它画，预览用同一套比例。
-- 成品落 `files/photos/`，分享走 `ShareCoordinator`（`image/jpeg`）。**分享面板从当前 Activity 启动、不带 `FLAG_ACTIVITY_NEW_TASK`**（`share/CurrentActivity`），分享完按返回回到本 App；本页真正 ON_PAUSE 再 ON_RESUME 之后才问「是否录入新的工作记录」，回答后清空预览回到取景，**不删成品文件**（分享目标可能仍在读 URI）。
-- 选「是」→ `RecordsViewModel.openCreate(company = 水印地点)`，新增弹框企业名称预填、日期默认今天。
+- 成品落 `files/photos/`，分享走 `ShareCoordinator`（`image/jpeg`）。**分享面板从当前 Activity 启动、不带 `FLAG_ACTIVITY_NEW_TASK`**（`share/CurrentActivity`），分享完按返回回到本 App，**保留成片预览**；不再询问是否录入新的工作记录，**不删成品文件**（分享目标可能仍在读 URI）。
 - 权限：进入 tab 申请相机 + 定位；拒绝相机显示说明卡，拒绝定位只隐藏经纬度。定位权限有、但拍照时还没拿到坐标 → 提示「定位未完成，水印已省略经纬度」。
 
 ## 历史决策索引
@@ -264,3 +265,4 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | 三十五 | 2026-11-25 | `AppMonthCalendar`（M3 星期栏在多字标签下裁成「星」）、导出不再提示条数、`CloudBackupDialog` |
 | 三十六 | 2026-11-27 | 餐饮票项目兜底（`CateringKeywords` 与报销种类共用词表）、未识别字段 CSV 日志 + 可选导出、地点列 100→112dp |
 | 三十七 | 2026-11-29 | 现场拍照（CameraX + 水印四角/字号/颜色/底板；分享后询问录入工作记录，企业名取水印地点）；未识别字段日志自动保存 + 点「查看」打开 CSV；明细名跨空行续行（邮件1 项目补全） |
+| 四十 | 2026-12-02 | 旧版发票 12+8 号码、空格日期、密码区项目过滤；记录备份切 IO；拍照分享后不再询问录入；模板合计行开关（默认关闭） |

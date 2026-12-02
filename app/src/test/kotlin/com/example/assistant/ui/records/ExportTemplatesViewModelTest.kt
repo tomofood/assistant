@@ -69,6 +69,7 @@ class ExportTemplatesViewModelTest {
     assertEquals(false, vm.state.value.loading)
     assertEquals(listOf("工作记录"), vm.state.value.templates.map { it.name })
     assertEquals(7, vm.state.value.templates.first().columns.size)
+    assertEquals(false, vm.state.value.templates.first().showTotals)
   }
 
   @Test
@@ -79,6 +80,7 @@ class ExportTemplatesViewModelTest {
 
     vm.startNew()
     vm.updateName("测试模板")
+    vm.updateShowTotals(true)
     vm.addColumn(
       TemplateColumn(source = TemplateColumnSource.AUTO_NUMBER, title = "序号")
     )
@@ -105,6 +107,7 @@ class ExportTemplatesViewModelTest {
     assertEquals(2, store.templates.size)
     assertEquals("测试模板", store.templates[1].name)
     assertEquals(3, store.templates[1].columns.size)
+    assertTrue(store.templates[1].showTotals)
     assertEquals("已保存", vm.state.value.message)
   }
 

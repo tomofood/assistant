@@ -120,14 +120,7 @@ fun HomeScaffold(
             viewModel = recordsViewModel,
             onOpenTemplates = { onNavigate(ExportTemplates) },
           )
-        HomeTab.CAMERA ->
-          CameraScreen(
-            viewModel = cameraViewModel,
-            onCreateRecord = { location ->
-              recordsViewModel.openCreate(company = location)
-              tab = HomeTab.RECORDS
-            },
-          )
+        HomeTab.CAMERA -> CameraScreen(viewModel = cameraViewModel)
       }
     }
   }

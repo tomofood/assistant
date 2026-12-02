@@ -35,16 +35,12 @@ data class CameraUiState(
   val captured: File? = null,
   val processing: Boolean = false,
   val message: String? = null,
-  /** 分享面板已拉起，等用户回答「是否录入新的工作记录」。 */
-  val askRecord: Boolean = false,
   val settingsOpen: Boolean = false,
   val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
-  /** 分享已发起、还没回到本页；回来后才转成 [askRecord]。 */
-  val pendingAskRecord: Boolean = false,
 )
 
 /**
- * 现场拍照的编排：水印配置 → 拍照 → 烧水印 → 预览 → 分享 → 询问录入工作记录。
+ * 现场拍照的编排：水印配置 → 拍照 → 烧水印 → 预览 → 分享。
  *
  * 相机预览/拍照由 [CameraScreen] 里的 CameraX 负责；这里只处理文件与状态，
  * 方便把「水印校验、合成、分享结果」单独测。
@@ -57,9 +53,6 @@ class CameraViewModel(
   private val today: () -> LocalDate = { LocalDate.now() },
 ) : ViewModel() {
   private val photosDir = File(appContext.filesDir, "photos")
-
-  /** 分享已拉起且本页确实被盖住过；用来区分「刚进页面」和「从分享回来」。 */
-  private var leftForShare = false
 
   private val _state = MutableStateFlow(CameraUiState())
   val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -183,36 +176,11 @@ class CameraViewModel(
               message = "分享异常：${error.javaClass.simpleName}",
             )
           }
-      if (outcome.accepted) {
-        // 分享面板刚拉起，还不算结束：等本页被盖住再回来（onHostResumed）时才问。
-        _state.update { it.copy(pendingAskRecord = true) }
-      } else {
+      if (!outcome.accepted) {
         _state.update { it.copy(message = "分享失败：${outcome.reason ?: "未知原因"}") }
       }
       Log.i(TAG, "share accepted=${outcome.accepted} file=${file.name}")
     }
-  }
-
-  /** 本页被分享面板或目标应用盖住：只有发起过分享才算「离开去分享」。 */
-  fun onHostPaused() {
-    if (_state.value.pendingAskRecord) leftForShare = true
-  }
-
-  /** 回到本页：分享已结束，这时才弹「是否录入新的工作记录」。 */
-  fun onHostResumed() {
-    if (!leftForShare || !_state.value.pendingAskRecord) return
-    leftForShare = false
-    _state.update { it.copy(pendingAskRecord = false, askRecord = true) }
-  }
-
-  /**
-   * 关掉「是否录入工作记录」并回到取景。
-   *
-   * 只清 UI 状态，**不删成品文件**：系统分享的目标应用可能还在异步读取 URI，
-   * 立刻删除会让对方拿到一个空文件；文件留在 files/photos 由用户自己在系统里管理。
-   */
-  fun dismissAskRecord() {
-    _state.update { it.copy(askRecord = false, captured = null) }
   }
 
   // ------------------------------------------------------------------ 其它

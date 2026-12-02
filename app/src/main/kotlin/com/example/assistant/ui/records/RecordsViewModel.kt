@@ -173,11 +173,9 @@ class RecordsViewModel(
 
   // ---------------------------------------------------------------- 编辑草稿
 
-  /**
-   * 新增草稿；[company] 由现场拍照模块预填（水印地点），其余字段留空。
-   */
-  fun openCreate(company: String = "") {
-    val draft = RecordDraft(date = today(), company = company)
+  /** 新增草稿；日期默认今天，其余字段留空。 */
+  fun openCreate() {
+    val draft = RecordDraft(date = today())
     _state.update { it.copy(draft = draft, message = null) }
     refreshDraftSuggestions(draft)
   }
@@ -556,7 +554,7 @@ class RecordsViewModel(
     _state.update { it.copy(backupBusy = true, backupMessage = null) }
     viewModelScope.launch {
       val outcome =
-        runCatching { backup.backup() }
+        runCatching { withContext(ioDispatcher) { backup.backup() } }
           .getOrElse { error ->
             RecordsBackupOutcome.Failed(error.message ?: error.javaClass.simpleName)
           }
@@ -581,7 +579,7 @@ class RecordsViewModel(
     _state.update { it.copy(backupBusy = true, backupMessage = null) }
     viewModelScope.launch {
       val outcome =
-        runCatching { backup.restore() }
+        runCatching { withContext(ioDispatcher) { backup.restore() } }
           .getOrElse { error ->
             RecordsRestoreOutcome.Failed(error.message ?: error.javaClass.simpleName)
           }

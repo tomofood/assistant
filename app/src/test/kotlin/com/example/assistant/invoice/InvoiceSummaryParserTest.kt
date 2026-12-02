@@ -385,6 +385,20 @@ class InvoiceSummaryParserTest {
     assertEquals(LocalDate.of(2026, 2, 28), summary.displayDate)
   }
 
+  @Test
+  fun `空格分隔的开票日期能识别`() {
+    val summary = parser.parse("开票日期：2026  12  01")
+
+    assertEquals(LocalDate.of(2026, 12, 1), summary.displayDate)
+  }
+
+  @Test
+  fun `密码区密文不当作明细名`() {
+    val text = "0387*/69889><//+*32>+9<7757\n*方便食品*（长沙南）39元香菇蒸肉 1"
+
+    assertEquals(listOf("*方便食品*(长沙南)39元香菇蒸肉"), parser.itemNames(text))
+  }
+
   // ---------------------------------------------------------------- 销售方（类型 1，PDF）
 
   @Test

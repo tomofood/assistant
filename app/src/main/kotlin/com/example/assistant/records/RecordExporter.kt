@@ -36,8 +36,8 @@ class RecordExporter(
     val file = File(exportsDir, "${template.name}.xlsx")
     val dataRows: List<List<XlsxCell>> =
       records.mapIndexed { index, record -> templateRow(index, record, template) }
-    val totals: List<XlsxCell> = totalRow(records, template)
-    val rows: List<List<XlsxCell>> = dataRows + listOf(totals)
+    val rows: List<List<XlsxCell>> =
+      if (template.showTotals) dataRows + listOf(totalRow(records, template)) else dataRows
     writer.write(
       file = file,
       sheetName = template.name,
@@ -84,7 +84,7 @@ class RecordExporter(
     }
 
   /**
-   * 末行合计：
+   * 末行合计（仅 [ExportTemplate.showTotals] 打开时追加）：
    * - 第一个 AUTO_NUMBER 写“合计”，其余 AUTO_NUMBER 留空；
    * - 第一个非费用、非自动编号列写“共 N 条”；
    * - 每个费用列按分求和后写数字；

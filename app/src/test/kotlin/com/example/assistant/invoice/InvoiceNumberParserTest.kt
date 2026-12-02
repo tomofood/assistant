@@ -48,6 +48,22 @@ class InvoiceNumberParserTest {
   }
 
   @Test
+  fun `文件名旧版代码加号码按20位合并`() {
+    val result = parser.parse("031002500111_13061331.pdf", pdfText = null)
+
+    assertEquals("03100250011113061331", result.invoiceNumber)
+    assertEquals(InvoiceNumberSource.FILE_NAME, result.source)
+  }
+
+  @Test
+  fun `文件名没有号码时从PDF旧版代码加号码取20位`() {
+    val result = parser.parse("发票.pdf", pdfText = "031002500111\n13061331")
+
+    assertEquals("03100250011113061331", result.invoiceNumber)
+    assertEquals(InvoiceNumberSource.PDF_TEXT, result.source)
+  }
+
+  @Test
   fun `PDF全文有多个不同20位数字时返回null并写warning`() {
     val result =
       parser.parse(

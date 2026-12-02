@@ -16,8 +16,8 @@ class RecordExporterTemplateTest {
 
   private fun exporter() = RecordExporter(temp.root)
 
-  private fun template(vararg columns: TemplateColumn) =
-    ExportTemplate(name = "测试模板", columns = columns.toList())
+  private fun template(vararg columns: TemplateColumn, showTotals: Boolean = false) =
+    ExportTemplate(name = "测试模板", columns = columns.toList(), showTotals = showTotals)
 
   private fun record(
     id: Long,
@@ -58,6 +58,7 @@ class RecordExporterTemplateTest {
             title = "备注列",
             defaultValue = "无",
           ),
+          showTotals = true,
         ),
       )
 
@@ -74,6 +75,29 @@ class RecordExporterTemplateTest {
     assertTrue("末行共 5 条", sheet.contains("共 5 条"))
     assertTrue("合计行是第 7 行", sheet.contains("r=\"A7\""))
     assertTrue("合计行非费用列写共 N 条", sheet.contains("r=\"B7\""))
+  }
+
+  @Test
+  fun `合计开关关闭时末行是最后一条数据`() {
+    val file =
+      exporter().export(
+        listOf(record(1), record(2)),
+        template(
+          TemplateColumn(source = TemplateColumnSource.AUTO_NUMBER, title = "序号"),
+          TemplateColumn(
+            source = TemplateColumnSource.FIELD,
+            fieldId = RecordFields.FEE_CENTS,
+            title = "费用",
+            moneyFormat = MoneyFormat.TWO_DECIMALS,
+          ),
+        ),
+      )
+
+    val sheet = entry(file, "xl/worksheets/sheet1.xml")
+    assertFalse("没有合计文本", sheet.contains("合计"))
+    assertFalse("没有共 N 条", sheet.contains("共 2 条"))
+    assertTrue("最后一行是第 3 行", sheet.contains("r=\"A3\""))
+    assertFalse("不存在第 4 行", sheet.contains("r=\"A4\""))
   }
 
   @Test
@@ -95,6 +119,7 @@ class RecordExporterTemplateTest {
             fieldId = RecordFields.NOTE,
             title = "备注",
           ),
+          showTotals = true,
         ),
       )
 

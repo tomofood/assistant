@@ -34,6 +34,8 @@ data class TemplateColumn(
 data class ExportTemplate(
   val name: String,
   val columns: List<TemplateColumn>,
+  /** 是否在数据行后追加一行合计；默认关闭，模板编辑器可逐项打开。 */
+  val showTotals: Boolean = false,
 )
 
 @Serializable
@@ -89,6 +91,7 @@ object ExportTemplates {
           fieldColumn(RecordFields.FEE_CENTS, "费用", moneyFormat = MoneyFormat.TWO_DECIMALS),
           fieldColumn(RecordFields.NOTE, "备注"),
         ),
+      showTotals = false,
     )
 
   fun fieldDefinition(fieldId: String?): RecordFieldDefinition? =
