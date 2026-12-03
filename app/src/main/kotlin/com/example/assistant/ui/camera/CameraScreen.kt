@@ -91,6 +91,22 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  */
 @Composable
 fun CameraScreen(viewModel: CameraViewModel) {
+  var showGallery by remember { mutableStateOf(false) }
+  if (showGallery) {
+    CameraGalleryScreen(onBack = { showGallery = false })
+  } else {
+    CameraCaptureScreen(viewModel = viewModel, onOpenGallery = { showGallery = true })
+  }
+}
+
+/**
+ * 取景、拍照、成片预览本身；相册入口在 [CameraScreen] 顶层切换，进来后相机会自动解绑。
+ */
+@Composable
+private fun CameraCaptureScreen(
+  viewModel: CameraViewModel,
+  onOpenGallery: () -> Unit,
+) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
@@ -141,6 +157,9 @@ fun CameraScreen(viewModel: CameraViewModel) {
     title = "现场拍照",
     snackbarHostState = snackbarHostState,
     actions = {
+      if (state.captured == null && !state.processing) {
+        TextButton(onClick = onOpenGallery) { Text("相册") }
+      }
       IconButton(onClick = viewModel::openSettings) {
         Icon(Icons.Outlined.Settings, contentDescription = "水印设置")
       }
