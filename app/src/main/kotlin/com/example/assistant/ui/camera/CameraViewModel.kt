@@ -54,6 +54,12 @@ class CameraViewModel(
 ) : ViewModel() {
   private val photosDir = File(appContext.filesDir, "photos")
 
+  /** 分享面板已拉起，等本页从分享/目标应用回来时清空预览、回到取景。 */
+  private var pendingReturnToCamera = false
+
+  /** 本页确已被分享面板盖住过；避免把普通 ON_PAUSE/ON_RESUME 误当成分享结束。 */
+  private var leftForShare = false
+
   private val _state = MutableStateFlow(CameraUiState())
   val state: StateFlow<CameraUiState> = _state.asStateFlow()
 
@@ -151,6 +157,8 @@ class CameraViewModel(
 
   /** 重拍：删掉成品，回到取景。 */
   fun retake() {
+    pendingReturnToCamera = false
+    leftForShare = false
     val captured = _state.value.captured
     _state.update { it.copy(captured = null) }
     captured?.delete()
@@ -160,6 +168,9 @@ class CameraViewModel(
 
   fun share() {
     val file = _state.value.captured ?: return
+    // 先登记“分享后回取景”，保证 share() 拉起面板、Activity 进入 PAUSE 时标记已存在。
+    pendingReturnToCamera = true
+    leftForShare = false
     viewModelScope.launch {
       val outcome =
         runCatching {
@@ -177,10 +188,25 @@ class CameraViewModel(
             )
           }
       if (!outcome.accepted) {
+        pendingReturnToCamera = false
+        leftForShare = false
         _state.update { it.copy(message = "分享失败：${outcome.reason ?: "未知原因"}") }
       }
       Log.i(TAG, "share accepted=${outcome.accepted} file=${file.name}")
     }
+  }
+
+  /** 本页被分享面板/目标应用盖住：只有发起过分享才记“离开去分享”。 */
+  fun onHostPaused() {
+    if (pendingReturnToCamera) leftForShare = true
+  }
+
+  /** 分享结束回到本页：清空成片预览、回到取景；不删除成品文件。 */
+  fun onHostResumed() {
+    if (!pendingReturnToCamera || !leftForShare) return
+    pendingReturnToCamera = false
+    leftForShare = false
+    _state.update { it.copy(captured = null) }
   }
 
   // ------------------------------------------------------------------ 其它

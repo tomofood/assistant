@@ -141,10 +141,15 @@ private fun CameraCaptureScreen(
     }
   }
 
-  // 从系统设置返回时重新判断权限，授权后不用重启 App。
+  // 从系统设置返回时重新判断权限，授权后不用重启 App；
+  // 分享面板/目标应用盖住本页再回来时，清空预览回到取景。
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     hasCamera = hasPermission(context, Manifest.permission.CAMERA)
     hasLocation = hasLocationPermission(context)
+    viewModel.onHostResumed()
+  }
+  LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+    viewModel.onHostPaused()
   }
 
   LaunchedEffect(state.message) {
