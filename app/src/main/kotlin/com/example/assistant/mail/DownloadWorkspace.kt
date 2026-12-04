@@ -72,6 +72,24 @@ internal class DownloadWorkspace(private val rootDir: File) {
     Log.i(TAG, "endRun cleared invoices/extracted")
   }
 
+  /**
+   * 用户主动清理：删掉本轮全部运行期产物（invoices/extracted/archives）。
+   *
+   * `exports/`、`photos/`、`logs/` 都不在本类范围内；返回释放的字节数，便于提示。
+   */
+  fun clearTemporaryFiles(): Long {
+    val freed =
+      listOf(invoicesDir, extractedDir, archivesDir).sumOf { dir ->
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+      }
+    invoicesDir.deleteRecursively()
+    extractedDir.deleteRecursively()
+    archivesDir.deleteRecursively()
+    ensureDirs()
+    Log.i(TAG, "clearTemporaryFiles freed=$freed")
+    return freed
+  }
+
   /** 冷启动兜底：上一进程留下的 ZIP 不可能还有人在读，最后进程级定时器也已随进程消失。 */
   fun pruneSharedArtifacts(): Int {
     val deleted = archivesDir.listFiles().orEmpty().count { it.deleteRecursively() }

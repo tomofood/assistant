@@ -95,7 +95,7 @@ data class WatermarkSettings(
   val showTitle: Boolean = true,
   val title: String = DEFAULT_TITLE,
   val showDate: Boolean = true,
-  /** 水印上的日期；null 表示今天。 */
+  /** 水印上的日期；null 表示今天。只在本次进程内有效，不写入 DataStore。 */
   val date: LocalDate? = null,
   val showLocation: Boolean = true,
   val location: String = "",

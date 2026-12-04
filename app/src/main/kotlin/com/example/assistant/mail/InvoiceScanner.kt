@@ -102,6 +102,9 @@ class InvoiceScanner internal constructor(
     Log.i(TAG, "endRun cleared invoices/extracted")
   }
 
+  /** 用户主动清理临时文件；返回释放的字节数。见 [DownloadWorkspace.clearTemporaryFiles]。 */
+  fun clearTemporaryFiles(): Long = workspace.clearTemporaryFiles()
+
   /** 分组并生成最终 `invoices/<PDF哈希>/`；warning 与 info 分别落到对应日志级别。 */
   fun groupAttachments(downloaded: List<DownloadedAttachment>): InvoiceGroupResult {
     val result = grouper.group(downloaded)

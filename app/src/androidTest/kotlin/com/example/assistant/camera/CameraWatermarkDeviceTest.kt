@@ -14,6 +14,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -87,7 +88,7 @@ class CameraWatermarkDeviceTest {
   }
 
   @Test
-  fun 水印设置在DataStore写入后能原样读回() = runBlocking {
+  fun 水印设置除日期外能原样读回_日期不落盘() = runBlocking {
     assumeTrue("需要 -e assistant.camera true", enabled())
     val store = createCameraSettingsStore(context)
     val expected =
@@ -105,7 +106,10 @@ class CameraWatermarkDeviceTest {
         backdrop = WatermarkBackdrop.PANEL,
       )
     store.save(expected)
-    assertEquals(expected, store.settings.first())
+    val readBack = store.settings.first()
+    // 日期只在本进程内有效，DataStore 不保存；其余设置照常读回。
+    assertNull(readBack.date)
+    assertEquals(expected.copy(date = null), readBack)
     // 还原默认值，避免污染后续手工测试。
     store.save(WatermarkSettings())
   }

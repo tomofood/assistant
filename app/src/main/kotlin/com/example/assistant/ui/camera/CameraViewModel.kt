@@ -66,7 +66,10 @@ class CameraViewModel(
   init {
     viewModelScope.launch {
       store.settings.collect { settings ->
-        _state.update { current -> current.copy(settings = settings) }
+        // 日期只活在 ViewModel 里：DataStore 每次发射都不带日期，不能把本次手选的日期冲掉。
+        _state.update { current ->
+          current.copy(settings = settings.copy(date = current.settings.date))
+        }
       }
     }
     locate()

@@ -21,12 +21,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.assistant.data.settings.InvoiceScanSettings
 import com.example.assistant.invoice.InvoicePreview
 import com.example.assistant.invoice.InvoiceScanRange
+import com.example.assistant.ui.components.AppConfirmDialog
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.components.ButtonIcon
 import com.example.assistant.ui.components.RecordRow
@@ -112,6 +115,7 @@ fun MainScreen(
     onCancelPack = viewModel::cancelPack,
     onAdjust = onOpenSettings,
     onOpenSettings = onOpenSettings,
+    onClearTemporaryFiles = viewModel::clearTemporaryFiles,
     logAvailable = unrecognizedLog != null,
     onExportLog = viewModel::exportUnrecognizedLog,
     logPrompt = logPrompt,
@@ -149,6 +153,7 @@ internal fun InvoiceHomeScreen(
   onCancelPack: () -> Unit,
   onAdjust: () -> Unit,
   onOpenSettings: () -> Unit,
+  onClearTemporaryFiles: () -> Unit = {},
   /** 本次打包流程结束且存在未识别字段日志时为 true。 */
   logAvailable: Boolean = false,
   onExportLog: () -> Unit = {},
@@ -180,7 +185,9 @@ internal fun InvoiceHomeScreen(
   }
 
   var batchMode by remember { mutableStateOf(false) }
+  var confirmClear by remember { mutableStateOf(false) }
   val listColor = CardDefaults.cardColors().containerColor
+  val clearEnabled = state is ReviewUiState.Idle || state is ReviewUiState.Failed
   val canPack =
     scanned.isNotEmpty() &&
       state !is ReviewUiState.Scanning &&
@@ -211,6 +218,9 @@ internal fun InvoiceHomeScreen(
       item {
         ListHeaderSection(
           batchMode = batchMode,
+          showClear = scanned.isNotEmpty(),
+          clearEnabled = clearEnabled,
+          onClearTemporaryFiles = { confirmClear = true },
           onBatchModeChange = {
             batchMode = it
             if (!it) onClearSelection()
@@ -220,7 +230,13 @@ internal fun InvoiceHomeScreen(
         )
       }
       if (scanned.isEmpty()) {
-        item { EmptyInvoiceList(Modifier.heightIn(min = 220.dp)) }
+        item {
+          EmptyInvoiceList(
+            modifier = Modifier.heightIn(min = 220.dp),
+            clearEnabled = clearEnabled,
+            onClearTemporaryFiles = { confirmClear = true },
+          )
+        }
       } else {
         item { InvoiceListHeader(showCheckbox = batchMode, containerColor = listColor) }
         items(scanned, key = { it.stableId }) { invoice ->
@@ -246,6 +262,22 @@ internal fun InvoiceHomeScreen(
       }
       item { Spacer(Modifier.height(Dimens.xs)) }
     }
+  }
+
+  if (confirmClear) {
+    AppConfirmDialog(
+      title = "清理临时文件",
+      text =
+        "将删除已下载的发票附件、解压文件和打包的 ZIP，当前发票列表会清空。" +
+          "报销统计、工作记录、照片和导出的 Excel 不受影响。",
+      confirmText = "清理",
+      destructive = true,
+      onConfirm = {
+        confirmClear = false
+        onClearTemporaryFiles()
+      },
+      onDismiss = { confirmClear = false },
+    )
   }
 }
 
@@ -373,6 +405,9 @@ private fun ScanCard(
 @Composable
 private fun ListHeaderSection(
   batchMode: Boolean,
+  showClear: Boolean,
+  clearEnabled: Boolean,
+  onClearTemporaryFiles: () -> Unit,
   onBatchModeChange: (Boolean) -> Unit,
   onSelectAll: () -> Unit,
   onClearSelection: () -> Unit,
@@ -383,11 +418,31 @@ private fun ListHeaderSection(
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column {
-      Text(
-        "发票列表",
-        modifier = Modifier.fillMaxWidth().padding(start = Dimens.md, end = Dimens.md, top = Dimens.sm),
-        style = MaterialTheme.typography.titleMedium,
-      )
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .padding(start = Dimens.md, end = Dimens.sm, top = Dimens.xs),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          "发票列表",
+          modifier = Modifier.weight(1f),
+          style = MaterialTheme.typography.titleMedium,
+        )
+        if (showClear) {
+          IconButton(
+            onClick = onClearTemporaryFiles,
+            enabled = clearEnabled,
+            modifier = Modifier.size(40.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Delete,
+              contentDescription = "清理临时文件",
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
 
       Row(
         modifier =
@@ -411,7 +466,11 @@ private fun ListHeaderSection(
 }
 
 @Composable
-private fun EmptyInvoiceList(modifier: Modifier) {
+private fun EmptyInvoiceList(
+  modifier: Modifier,
+  clearEnabled: Boolean,
+  onClearTemporaryFiles: () -> Unit,
+) {
   Surface(
     color = CardDefaults.cardColors().containerColor,
     modifier = modifier.fillMaxWidth(),
@@ -439,6 +498,9 @@ private fun EmptyInvoiceList(modifier: Modifier) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
       )
+      TextButton(onClick = onClearTemporaryFiles, enabled = clearEnabled) {
+        Text("清理临时文件")
+      }
     }
   }
 }

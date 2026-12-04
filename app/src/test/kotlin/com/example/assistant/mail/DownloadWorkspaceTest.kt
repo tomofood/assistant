@@ -52,6 +52,32 @@ class DownloadWorkspaceTest {
   }
 
   @Test
+  fun `清理临时文件删三处目录并返回释放字节数`() {
+    val root = temp.newFolder("files")
+    val workspace = DownloadWorkspace(root)
+    workspace.ensureDirs()
+    File(workspace.invoicesDir, "a.pdf").writeBytes(ByteArray(3))
+    File(workspace.extractedDir, "b.pdf").writeBytes(ByteArray(4))
+    File(workspace.archivesDir, "c.zip").writeBytes(ByteArray(5))
+    val exports = File(root, "exports").apply { mkdirs() }
+    File(exports, "统计.xlsx").writeBytes(ByteArray(6))
+    val photos = File(root, "photos").apply { mkdirs() }
+    File(photos, "现场.jpg").writeBytes(ByteArray(7))
+
+    val freed = workspace.clearTemporaryFiles()
+
+    assertEquals(12L, freed)
+    assertEquals(0, countFiles(workspace.invoicesDir))
+    assertEquals(0, countFiles(workspace.extractedDir))
+    assertEquals(0, countFiles(workspace.archivesDir))
+    assertTrue(workspace.invoicesDir.isDirectory)
+    assertTrue(workspace.extractedDir.isDirectory)
+    assertTrue(workspace.archivesDir.isDirectory)
+    assertTrue(File(exports, "统计.xlsx").isFile)
+    assertTrue(File(photos, "现场.jpg").isFile)
+  }
+
+  @Test
   fun `冷启动只清 archives，不碰 exports`() {
     val root = temp.newFolder("files")
     val workspace = DownloadWorkspace(root)

@@ -284,6 +284,37 @@ class InvoiceReviewViewModel(
     _message.value = "已取消打包"
   }
 
+  /** 用户主动清理临时文件：删除附件/解压/ZIP，并清空当前列表与勾选。 */
+  fun clearTemporaryFiles() {
+    val current = _state.value
+    if (current is ReviewUiState.Scanning ||
+      current is ReviewUiState.Packing ||
+      current is ReviewUiState.Editing
+    ) {
+      return
+    }
+    viewModelScope.launch {
+      val result = withContext(Dispatchers.IO) { runCatching { scanner.clearTemporaryFiles() } }
+      val freed =
+        result.getOrElse { error ->
+          Log.w(TAG, "clear temporary failed: ${error.javaClass.simpleName}: ${error.message}")
+          _message.value = "清理失败：${error.message ?: error.javaClass.simpleName}"
+          return@launch
+        }
+      _scanned.value = emptyList()
+      _selectedIds.value = emptySet()
+      session = null
+      dialogTotal = 0
+      dialogShown = 0
+      unrecognizedAtScan = emptyMap()
+      currentArchive = null
+      _state.value = ReviewUiState.Idle
+      _message.value =
+        if (freed > 0) "已清理临时文件，释放 ${formatBytes(freed)}" else "没有可清理的临时文件"
+      Log.i(TAG, "clear temporary files freed=$freed")
+    }
+  }
+
   fun toggleSelected(stableId: String) {
     _selectedIds.update { if (stableId in it) it - stableId else it + stableId }
   }
@@ -617,6 +648,13 @@ class InvoiceReviewViewModel(
     _state.value = ReviewUiState.Idle
     scanner.endRun()
   }
+
+  private fun formatBytes(bytes: Long): String =
+    when {
+      bytes >= 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+      bytes >= 1024 -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+      else -> "$bytes B"
+    }
 
   companion object {
     const val TAG = "InvoiceReview"

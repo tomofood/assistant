@@ -112,6 +112,8 @@ app/src/debug/         仅 debug：回环地址明文（OSS 头回归）
 
 `beginRun()` 每次扫描前清 `invoices/`、`extracted/`、`archives/`；分享受理成功 **90 秒后**删 ZIP（面板/微信返回后才读文件），失败保留供「再次分享」，用户取消立即删，冷启动 `pruneSharedArtifacts()` 兜底。`exports/` 是用户数据，**永远不碰**。
 
+发票页另有手动「清理临时文件」：列表标题右侧垃圾桶图标（列表为空时在空态卡片显示文字按钮），仅空闲/失败态可用；确认后删除上述三处目录并清空列表，`photos/`、`logs/`、`exports/` 与数据库都不动。
+
 ### 4.8 存储、权限、分享与错误
 
 全部在应用私有目录，不写公共存储；`file_paths.xml` 只映射 `archives/`、`exports/`、`logs/`、`photos/`，**不写 `<root-path>`**。`allowBackup="false"`：默认备份会把 Tink 密文还原到没有对应 Keystore 主密钥的设备，读取直接 `InvalidKeyException`；明文只在 `src/debug` 对回环地址放开。`ShareCoordinator` 只依赖 `SystemShareLauncher`：FileProvider 生成 `content://`，`ACTION_SEND` 拉起 chooser；返回 `accepted` 只表示面板受理，不代表对方收到，失败原因从不静默。打包层 `BundleOutcome.Success/Rejected/Failed` 都落到 `Failed` 状态并给中文文案；分享/备份失败只影响当前动作，不丢列表、不删已有文件。授权码/OSS Secret 只存 DataStore + Tink AES-256-GCM（Keystore 包裹密钥集），Endpoint/Bucket/Prefix/KeyId 明文；**先验证再保存**（IMAP 真实登录、OSS 写 1 字节 `.oss-probe` 再删），日志只打 endpoint/bucket/keyId、`maskEmail`/`maskSecret`。
@@ -160,12 +162,12 @@ app/src/debug/         仅 debug：回环地址明文（OSS 头回归）
 | 水印项 | 规则 |
 | --- | --- |
 | 标题 | 文本；开启显示时**不能为空**，否则快门被拦下并提示 |
-| 日期 | 固定 `2026年11月30日`，默认当天，点日期框用日历选 |
+| 日期 | 固定 `2026年11月30日`，默认当天，点日期框用日历选；自定义日期只在本次运行有效 |
 | 地点 | 文本；开启显示时**不能为空** |
 | 经纬度 | `LocationManager`（GPS → NETWORK）自动定位，6 位小数 + 方向单位；取不到时两行一起隐藏 |
 | 布局 | 只有四角（左上/右上/左下/右下）、小/中/大三档字号、白/黑/黄、无/描边阴影/半透明黑底 |
 
-- 设置存 DataStore `camera_settings`；字号按**成品宽度**比例（3.2% / 4.2% / 5.5%），换分辨率不用重调；不做字体族切换。
+- 设置存 DataStore `camera_settings`；**日期例外**，只放 ViewModel 内存，冷启动/进程被杀后回到今天（切 tab、旋转屏幕仍保留）；字号按**成品宽度**比例（3.2% / 4.2% / 5.5%），换分辨率不用重调；不做字体族切换。
 - 排版：块宽取「最宽一行（名称 + 至少 1 字 + 内容）」与标题的较大者；标题居中、1.2 倍字号、下方与块同宽横线；其余名称左对齐、内容右对齐，行距 1.15。几何在 `WatermarkLayout.block`，预览与成片同一比例。
 - 成品落 `files/photos/现场拍照-yyyyMMdd-HHmmss.jpg`；超长边先降采样避免 OOM，按 EXIF 摆正后重新编码 JPEG(95)。
 - 分享走 `ShareCoordinator`（`image/jpeg`），面板**从当前 Activity 启动、不带 `FLAG_ACTIVITY_NEW_TASK`**；返回后自动清空预览、回到取景，**不再询问录入工作记录，成品不删**（接收方可能还在读 URI）。

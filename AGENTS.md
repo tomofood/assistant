@@ -63,6 +63,12 @@
 - 取名前必须先过 `AttachmentFileName.decode`：折行归一（CRLF + 缩进 → 单空格）→ `MimeUtility.decodeText` → trim；否则 RFC 2047 名会变 `pdf?=` 或空串，整封附件被静默丢弃（曾漏 3 封 4 张）。
 - 扩展名统一 `AttachmentFileName.extension`，不手写 `substringAfterLast('.')`；回归 `AttachmentFileNameTest`。
 
+## 临时文件与清理
+- 运行期临时目录：`files/invoices/`（下载附件 + `.downloads` 索引）、`files/extracted/`（ZIP 解压）、`files/archives/`（打包 ZIP 与 `.part`）。
+- **永远不清理**：`files/exports/`（用户导出）、`files/photos/`（拍照成品）、`files/logs/`（未识别日志）、Room 数据库与备份快照。
+- 清理入口只在发票页：列表标题右侧垃圾桶图标；列表为空时在空态卡片显示「清理临时文件」。扫描/补全/打包中禁用。
+- 确认后删除三处目录并重建空目录，清空列表、勾选、编辑会话，状态回 `Idle`，Snackbar 报释放体积。调用链：`DownloadWorkspace.clearTemporaryFiles()` → `InvoiceScanner.clearTemporaryFiles()` → `InvoiceReviewViewModel.clearTemporaryFiles()`。
+
 ## 报销统计导入
 - key 只取 `reimbursementKey()`（`no:` → `hash:` → `fn:`）；同 key **只留第一条**，不合并；号码为空/「未识别」存 null。
 - `category` 导入时由 `ReimbursementCategory.guess(project)` 产出；内置交通运输/餐饮/其他不可删，自定义原文保留；交通优先于餐饮，配送归餐饮，服务费这类通用词落其他。
@@ -87,7 +93,7 @@
 ## 常用命令
 
 ```bash
-./gradlew testDebugUnitTest              # 全量：56 个测试类 / 360 @Test / 3 @Ignore
+./gradlew testDebugUnitTest              # 全量：56 个测试类 / 361 @Test / 3 @Ignore
 ./gradlew testDebugUnitTest --tests "com.example.assistant.invoice.InvoiceGrouperTest"
 ./gradlew lintDebug
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -122,6 +128,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | `assistant.records.backup` / `assistant.records.backup.real` | 记录备份（内存 / 真实） |
 | `assistant.templates` / `assistant.templates.ui` / `assistant.templates.import` | 模板 CRUD / 列表 UI / SAF 导入后导出 |
 | `assistant.oss.headers` | 裸 socket 校验 PUT/GET/DELETE 签名（不访问公网） |
+| `assistant.clear` | 删除 invoices/extracted/archives，exports 哨兵保留 |
 | `assistant.share` / `assistant.camera` | 分享 / 水印合成与设置读回 |
 
 ## 当前架构
@@ -146,7 +153,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 
 ## 现场拍照
 - 底部第 4 个 tab；CameraX 取景/拍照，水印烧进 JPEG；实时预览只是近似，不参与成片。
-- 水印项：标题（默认「现场踏勘」，显示时必填）、日期（固定 `2026年11月30日`，默认今天，日历可选）、地点（显示时必填）、经纬度（`LocationManager`，6 位小数 + `°E/°W`、`°N/°S`；东经在上、北纬在下，两行一个开关，取不到一起隐藏，不写假坐标）。
+- 水印项：标题（默认「现场踏勘」，显示时必填）、日期（固定 `2026年11月30日`，默认今天，日历可选；**自定义日期只在本次进程内有效，不写 DataStore**，冷启动/进程被杀后回到今天，切 tab/旋转仍保留）、地点（显示时必填）、经纬度（`LocationManager`，6 位小数 + `°E/°W`、`°N/°S`；东经在上、北纬在下，两行一个开关，取不到一起隐藏，不写假坐标）。
 - 布局只有四角（2×2）、字号按成品宽度 3.2% / 4.2% / 5.5%、白/黑/黄、无/描边阴影/半透明底板；**不做字体族切换**。
 - 排版：块宽 = max(最宽一行「名称 + 至少 1 字 + 内容」, 标题)；标题居中、1.2 倍字号、下方与块同宽横线（关标题则横线消失）；其余名称左对齐、内容右对齐，行距 1.15。几何在 `WatermarkLayout.block`，预览用同一比例。
 - 成品落 `files/photos/现场拍照-yyyyMMdd-HHmmss.jpg`；分享走 `ShareCoordinator`（`image/jpeg`），**面板从当前 Activity 启动、不带 `FLAG_ACTIVITY_NEW_TASK`**；分享返回后自动清空预览回取景，**不再询问录入记录、不删成品**。
@@ -164,3 +171,4 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | 二十四–三十（11-21～11-22） | 全量基线 73 封 89 张；扫描范围/N 落库；状态机收敛；单层 LazyColumn + 取消；UI 统一组件；删 icons-extended + R8 |
 | 三十一–三十六（11-22～11-27） | 取消报销导入/自定义字段/微信 SDK；自动导入报销；R8 keep Jakarta、DataTable、ZIP 平铺；日期选择器重做；AppMonthCalendar；餐饮兜底 + 未识别日志 |
 | 三十七–四十三（11-29～12-03） | 现场拍照 + 水印；日志自动保存/查看；明细跨空行续行；12+8 号码、空格日期、密码区过滤；12306 内嵌 XML；拍照历史；分享返回清预览 |
+| 四十四（12-04） | 发票临时文件主动清理（三目录，不动 exports/photos/logs）；拍照自定义日期改为仅进程内有效 |

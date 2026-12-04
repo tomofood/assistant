@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -14,6 +15,7 @@ import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.ui.invoice.ReviewUiState
 import com.example.assistant.ui.theme.Theme
 import java.time.LocalDate
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -95,10 +97,28 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("项目 39").assertExists()
   }
 
+  @Test
+  fun clearTemporaryFiles_showsConfirmationAndCallsBack() {
+    var cleared = 0
+    setContent(
+      state = ReviewUiState.Idle,
+      rows = listOf(invoice("a", "餐饮费", LocalDate.of(2026, 11, 18), 10000)),
+      selected = emptySet(),
+      onClear = { cleared++ },
+    )
+
+    composeTestRule.onNodeWithContentDescription("清理临时文件").performClick()
+    composeTestRule.onNodeWithText("将删除已下载的发票附件", substring = true).assertExists()
+    composeTestRule.onNodeWithText("清理").performClick()
+
+    assertEquals(1, cleared)
+  }
+
   private fun setContent(
     state: ReviewUiState,
     rows: List<InvoicePreview>,
     selected: Set<String>,
+    onClear: () -> Unit = {},
   ) {
     composeTestRule.setContent {
       Theme {
@@ -118,6 +138,7 @@ class MainScreenTest {
           onCancelPack = {},
           onAdjust = {},
           onOpenSettings = {},
+          onClearTemporaryFiles = onClear,
         )
       }
     }
