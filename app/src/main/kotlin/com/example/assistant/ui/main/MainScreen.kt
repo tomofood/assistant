@@ -184,7 +184,8 @@ internal fun InvoiceHomeScreen(
     if (result == SnackbarResult.ActionPerformed) onOpenLog()
   }
 
-  var batchMode by remember { mutableStateOf(false) }
+  // 勾选放在进程级会话里；Activity 重建后按是否还有勾选恢复批量模式。
+  var batchMode by remember { mutableStateOf(selectedIds.isNotEmpty()) }
   var confirmClear by remember { mutableStateOf(false) }
   val listColor = CardDefaults.cardColors().containerColor
   val clearEnabled = state is ReviewUiState.Idle || state is ReviewUiState.Failed

@@ -60,7 +60,8 @@ class CameraViewModel(
   /** 本页确已被分享面板盖住过；避免把普通 ON_PAUSE/ON_RESUME 误当成分享结束。 */
   private var leftForShare = false
 
-  private val _state = MutableStateFlow(CameraUiState())
+  private val _state =
+    MutableStateFlow(CameraUiState(settings = WatermarkSettings(date = CameraSession.customDate)))
   val state: StateFlow<CameraUiState> = _state.asStateFlow()
 
   init {
@@ -88,6 +89,7 @@ class CameraViewModel(
 
   /** 关闭设置并落盘；校验不通过也允许关闭，拍照时再拦。 */
   fun closeSettings(settings: WatermarkSettings = _state.value.settings) {
+    CameraSession.customDate = settings.date
     _state.update { it.copy(settingsOpen = false, settings = settings) }
     viewModelScope.launch {
       runCatching { store.save(settings) }

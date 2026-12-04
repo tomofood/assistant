@@ -68,6 +68,7 @@
 - **永远不清理**：`files/exports/`（用户导出）、`files/photos/`（拍照成品）、`files/logs/`（未识别日志）、Room 数据库与备份快照。
 - 清理入口只在发票页：列表标题右侧垃圾桶图标；列表为空时在空态卡片显示「清理临时文件」。扫描/补全/打包中禁用。
 - 确认后删除三处目录并重建空目录，清空列表、勾选、编辑会话，状态回 `Idle`，Snackbar 报释放体积。调用链：`DownloadWorkspace.clearTemporaryFiles()` → `InvoiceScanner.clearTemporaryFiles()` → `InvoiceReviewViewModel.clearTemporaryFiles()`。
+- 扫描列表与勾选放 `InvoiceSessionStore`（进程级单例）：Activity 重建/后台返回仍保留，只有进程被杀或主动清理才清空。
 
 ## 报销统计导入
 - key 只取 `reimbursementKey()`（`no:` → `hash:` → `fn:`）；同 key **只留第一条**，不合并；号码为空/「未识别」存 null。
@@ -153,7 +154,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 
 ## 现场拍照
 - 底部第 4 个 tab；CameraX 取景/拍照，水印烧进 JPEG；实时预览只是近似，不参与成片。
-- 水印项：标题（默认「现场踏勘」，显示时必填）、日期（固定 `2026年11月30日`，默认今天，日历可选；**自定义日期只在本次进程内有效，不写 DataStore**，冷启动/进程被杀后回到今天，切 tab/旋转仍保留）、地点（显示时必填）、经纬度（`LocationManager`，6 位小数 + `°E/°W`、`°N/°S`；东经在上、北纬在下，两行一个开关，取不到一起隐藏，不写假坐标）。
+- 水印项：标题（默认「现场踏勘」，显示时必填）、日期（固定 `2026年11月30日`，默认今天，日历可选；**自定义日期只在本次进程内有效，不写 DataStore**，Activity 重建/切 tab/旋转仍保留，仅进程被杀/冷启动后回到今天；进程级状态在 `CameraSession`）、地点（显示时必填）、经纬度（`LocationManager`，6 位小数 + `°E/°W`、`°N/°S`；东经在上、北纬在下，两行一个开关，取不到一起隐藏，不写假坐标）。
 - 布局只有四角（2×2）、字号按成品宽度 3.2% / 4.2% / 5.5%、白/黑/黄、无/描边阴影/半透明底板；**不做字体族切换**。
 - 排版：块宽 = max(最宽一行「名称 + 至少 1 字 + 内容」, 标题)；标题居中、1.2 倍字号、下方与块同宽横线（关标题则横线消失）；其余名称左对齐、内容右对齐，行距 1.15。几何在 `WatermarkLayout.block`，预览用同一比例。
 - 成品落 `files/photos/现场拍照-yyyyMMdd-HHmmss.jpg`；分享走 `ShareCoordinator`（`image/jpeg`），**面板从当前 Activity 启动、不带 `FLAG_ACTIVITY_NEW_TASK`**；分享返回后自动清空预览回取景，**不再询问录入记录、不删成品**。
@@ -171,4 +172,4 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | 二十四–三十（11-21～11-22） | 全量基线 73 封 89 张；扫描范围/N 落库；状态机收敛；单层 LazyColumn + 取消；UI 统一组件；删 icons-extended + R8 |
 | 三十一–三十六（11-22～11-27） | 取消报销导入/自定义字段/微信 SDK；自动导入报销；R8 keep Jakarta、DataTable、ZIP 平铺；日期选择器重做；AppMonthCalendar；餐饮兜底 + 未识别日志 |
 | 三十七–四十三（11-29～12-03） | 现场拍照 + 水印；日志自动保存/查看；明细跨空行续行；12+8 号码、空格日期、密码区过滤；12306 内嵌 XML；拍照历史；分享返回清预览 |
-| 四十四（12-04） | 发票临时文件主动清理（三目录，不动 exports/photos/logs）；拍照自定义日期改为仅进程内有效 |
+| 四十四（12-04） | 发票临时文件主动清理（三目录，不动 exports/photos/logs）；拍照自定义日期改为仅进程内有效，Activity 重建不丢 |

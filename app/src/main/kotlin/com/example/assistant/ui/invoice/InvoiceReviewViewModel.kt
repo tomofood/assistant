@@ -102,12 +102,12 @@ class InvoiceReviewViewModel(
   private val _state = MutableStateFlow<ReviewUiState>(ReviewUiState.Idle)
   val state: StateFlow<ReviewUiState> = _state.asStateFlow()
 
-  /** 最近一次扫描保留的发票；列表卡直接读它。 */
-  private val _scanned = MutableStateFlow<List<InvoicePreview>>(emptyList())
+  /** 最近一次扫描保留的发票；放在进程级会话里，Activity 重建不丢。 */
+  private val _scanned = InvoiceSessionStore.scanned
   val scanned: StateFlow<List<InvoicePreview>> = _scanned.asStateFlow()
 
   /** 勾选的 stableId；空集合表示“全部”，打包与统计都按这个口径。 */
-  private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
+  private val _selectedIds = InvoiceSessionStore.selectedIds
   val selectedIds: StateFlow<Set<String>> = _selectedIds.asStateFlow()
 
   /** 设置页保存的扫描默认值；首页筛选卡展示，扫描时作为默认参数。 */
@@ -301,8 +301,7 @@ class InvoiceReviewViewModel(
           _message.value = "清理失败：${error.message ?: error.javaClass.simpleName}"
           return@launch
         }
-      _scanned.value = emptyList()
-      _selectedIds.value = emptySet()
+      InvoiceSessionStore.clear()
       session = null
       dialogTotal = 0
       dialogShown = 0
