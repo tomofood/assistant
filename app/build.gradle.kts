@@ -21,6 +21,16 @@ val hasReleaseSigning =
     keyProperties.getProperty("keyAlias").orEmpty().isNotBlank() &&
     keyProperties.getProperty("keyPassword").orEmpty().isNotBlank()
 
+// 版本号：改根目录 version.properties 并提交；缺失时回退 1 / "1.0"。
+// 用 providers.fileContents 读取，保证 configuration cache 会随文件变化失效。
+val versionPropertiesFile = rootProject.layout.projectDirectory.file("version.properties")
+val versionPropertiesText = rootProject.providers.fileContents(versionPropertiesFile).asText.orNull
+val versionProperties =
+  Properties().apply { versionPropertiesText?.let { load(StringReader(it)) } }
+val appVersionCode = versionProperties.getProperty("versionCode")?.trim()?.toIntOrNull() ?: 1
+val appVersionName =
+  versionProperties.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0"
+
 android {
   namespace = "com.example.assistant"
   compileSdk = 36
@@ -28,8 +38,8 @@ android {
     applicationId = "com.example.assistant"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
   }
 
   signingConfigs {

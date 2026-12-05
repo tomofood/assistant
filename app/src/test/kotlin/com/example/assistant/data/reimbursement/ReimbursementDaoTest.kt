@@ -11,7 +11,7 @@ class ReimbursementDaoTest {
   private class FakeDao : ReimbursementDao() {
     val rows = LinkedHashMap<String, ReimbursementEntity>()
 
-    override suspend fun countByKey(key: String): Int = if (rows.containsKey(key)) 1 else 0
+    override suspend fun allKeys(): List<String> = rows.keys.toList()
 
     override suspend fun insert(record: ReimbursementEntity) {
       rows[record.key] = record
@@ -74,6 +74,19 @@ class ReimbursementDaoTest {
     assertEquals(2, dao.rows.size)
     assertEquals("餐饮", dao.rows.getValue("no:1").category)
     assertEquals("", dao.rows.getValue("no:1").note)
+  }
+
+  @Test
+  fun `同一批重复 key 只保留第一条`() = runBlocking {
+    val dao = FakeDao()
+
+    val inserted =
+      dao.upsertAll(
+        listOf(entity("no:1", category = "餐饮"), entity("no:1", category = "其他"))
+      )
+
+    assertEquals(1, inserted)
+    assertEquals("餐饮", dao.rows.getValue("no:1").category)
   }
 
   @Test

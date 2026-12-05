@@ -14,23 +14,23 @@ import androidx.room.Transaction
  */
 @Dao
 abstract class ReimbursementDao {
-  @Query("SELECT COUNT(*) FROM reimbursements WHERE key = :key")
-  abstract suspend fun countByKey(key: String): Int
-
   @Insert
   abstract suspend fun insert(record: ReimbursementEntity)
 
-  /** 返回**实际插入**的条数；已存在的 key 跳过、不覆盖。 */
+  /** 只取已有 key，供 [upsertAll] 一次判重；不加载整行。 */
+  @Query("SELECT key FROM reimbursements")
+  abstract suspend fun allKeys(): List<String>
+
+  /** 返回**实际插入**的条数；已存在或批内重复的 key 跳过、不覆盖。 */
   @Transaction
   open suspend fun upsertAll(records: List<ReimbursementEntity>): Int {
-    var inserted = 0
+    val existing = allKeys().toHashSet()
+    val fresh = LinkedHashMap<String, ReimbursementEntity>()
     records.forEach { record ->
-      if (countByKey(record.key) == 0) {
-        insert(record)
-        inserted++
-      }
+      if (record.key !in existing) fresh.putIfAbsent(record.key, record)
     }
-    return inserted
+    fresh.values.forEach { insert(it) }
+    return fresh.size
   }
 
   /** 恢复云端备份：清空本地全部行后整体插入，事务内完成。 */

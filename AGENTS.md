@@ -89,12 +89,13 @@
 - compileSdk/targetSdk 36、minSdk 24、desugaring；Gradle 9.3.1 / AGP 9.0.1 / Kotlin 2.3.20 / KSP 2.3.14 / JDK 17；Compose BOM 2026.03.01；`android` CLI 1.1.x 在 PATH。
 - Room 2.8.5、DataStore 1.3.0、Tink 1.24.0、kotlinx-serialization-json、Angus Mail 2.0.5、PDFBox-Android 2.0.27.0、Navigation3 1.0.1、core-splashscreen；图标只用 `material-icons-core`。
 - 凭据 DataStore + Tink；BuildConfig 无 IMAP/微信字段；`local.properties` 只有 `sdk.dir`。
+- 版本号读根目录 `version.properties`（`versionCode` / `versionName`）；对外发版必须递增并提交。
 - release 开 R8 + 资源压缩；`proguard-rules.pro` 必须 keep `jakarta.mail.**` / `jakarta.activation.**` / `org.eclipse.angus.mail.**` —— Provider 按类名反射加载，改名后 **release 的 `Session.getStore("imaps")` 直接失败，debug 看不出**。
 
 ## 常用命令
 
 ```bash
-./gradlew testDebugUnitTest              # 全量：54 个测试类 / 356 @Test
+./gradlew testDebugUnitTest              # 全量：55 个测试类 / 361 @Test
 ./gradlew testDebugUnitTest --tests "com.example.assistant.invoice.InvoiceGrouperTest"
 ./gradlew lintDebug
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest

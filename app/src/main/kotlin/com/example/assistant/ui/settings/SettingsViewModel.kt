@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.assistant.common.runCatchingCancellable
 import com.example.assistant.backup.OssConnectionProbe
 import com.example.assistant.backup.OssProbe
 import com.example.assistant.data.settings.InvoiceScanSettings
@@ -16,6 +17,7 @@ import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.mail.ImapCredentialValidator
 import com.example.assistant.mail.ImapCredentials
 import com.example.assistant.mail.ImapValidator
+import com.example.assistant.security.CredentialUnreadableException
 import com.example.assistant.security.ImapCredentialStore
 import com.example.assistant.security.createImapCredentialStore
 import com.example.assistant.security.maskEmail
@@ -86,14 +88,19 @@ internal class SettingsViewModel(
 
   fun load() {
     viewModelScope.launch {
-      val imap = runCatching { imapStore.read() }.getOrNull()
-      val oss = runCatching { recordSettingsStore.read() }.getOrNull()
-      val scan = runCatching { scanSettingsStore.read() }.getOrNull()
+      val imapResult = runCatchingCancellable { imapStore.read() }
+      val imap = imapResult.getOrNull()
+      val oss = runCatchingCancellable { recordSettingsStore.read() }.getOrNull()
+      val scan = runCatchingCancellable { scanSettingsStore.read() }.getOrNull()
       savedOssSecret = oss?.secret.orEmpty()
       lastValidScanLimit = scan?.limit ?: InvoiceScanSettings.DEFAULT_LIMIT
+      val imapUnreadable = imapResult.exceptionOrNull() is CredentialUnreadableException
       _state.update {
         it.copy(
           loading = false,
+          imapMessage =
+            if (imapUnreadable) "已保存的凭据无法解密，请重新填写" else it.imapMessage,
+          imapMessageIsError = if (imapUnreadable) true else it.imapMessageIsError,
           imapUser = imap?.user.orEmpty(),
           ossEndpoint = oss?.endpoint.orEmpty(),
           ossBucket = oss?.bucket.orEmpty(),
@@ -183,7 +190,7 @@ internal class SettingsViewModel(
         if (current.scanLimitError) return@withLock
         val limit = current.scanLimitText.toIntOrNull() ?: lastValidScanLimit
         val settings = InvoiceScanSettings(current.scanRange, limit)
-        runCatching {
+        runCatchingCancellable {
             withContext(ioDispatcher) { scanSettingsStore.save(settings) }
           }
           .onSuccess {
@@ -217,11 +224,11 @@ internal class SettingsViewModel(
 
     viewModelScope.launch {
       val validation =
-        runCatching { withContext(ioDispatcher) { imapValidator.validate(user, authCode) } }
+        runCatchingCancellable { withContext(ioDispatcher) { imapValidator.validate(user, authCode) } }
           .getOrElse { Result.failure(it) }
       val saveError =
         if (validation.isSuccess) {
-          runCatching { imapStore.save(ImapCredentials(user, authCode)) }.exceptionOrNull()
+          runCatchingCancellable { imapStore.save(ImapCredentials(user, authCode)) }.exceptionOrNull()
         } else {
           null
         }
@@ -284,11 +291,11 @@ internal class SettingsViewModel(
 
     viewModelScope.launch {
       val probe =
-        runCatching { withContext(ioDispatcher) { ossProbe.probe(settings) } }
+        runCatchingCancellable { withContext(ioDispatcher) { ossProbe.probe(settings) } }
           .getOrElse { Result.failure(it) }
       val saveError =
         if (probe.isSuccess) {
-          runCatching { recordSettingsStore.save(settings) }.exceptionOrNull()
+          runCatchingCancellable { recordSettingsStore.save(settings) }.exceptionOrNull()
         } else {
           null
         }

@@ -48,7 +48,7 @@ class ReimbursementViewModelTest {
   private class FakeDao(initial: List<ReimbursementEntity> = emptyList()) : ReimbursementDao() {
     val rows = LinkedHashMap<String, ReimbursementEntity>().apply { initial.forEach { put(it.key, it) } }
 
-    override suspend fun countByKey(key: String): Int = if (rows.containsKey(key)) 1 else 0
+    override suspend fun allKeys(): List<String> = rows.keys.toList()
 
     override suspend fun insert(record: ReimbursementEntity) {
       rows[record.key] = record

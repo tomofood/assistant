@@ -200,7 +200,7 @@ keyPassword=<口令>
 ./gradlew :app:assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ```
 
-测试、Lint、真机 instrumentation 见 [AGENTS.md](AGENTS.md)「常用命令」。release 开 R8/资源压缩，是**通用 APK**（未按 ABI 拆分），约 8.4MB，R8 首次约半小时；对外发版**必须递增 versionCode**，否则覆盖安装被拒。
+测试、Lint、真机 instrumentation 见 [AGENTS.md](AGENTS.md)「常用命令」。release 开 R8/资源压缩，是**通用 APK**（未按 ABI 拆分），约 8.4MB，R8 首次约半小时；对外发版**必须递增 versionCode**，否则覆盖安装被拒。版本号在根目录 `version.properties`，发版改 `versionCode` / `versionName` 并提交。
 
 ### 5.4 安装与转交
 

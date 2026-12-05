@@ -3,6 +3,7 @@ package com.example.assistant.ui.reimbursement
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.assistant.common.runCatchingCancellable
 import com.example.assistant.backup.BackupOutcome
 import com.example.assistant.backup.ReimbursementBackup
 import com.example.assistant.backup.ReimbursementBackupService
@@ -86,9 +87,9 @@ class ReimbursementViewModel(
   fun reload() {
     viewModelScope.launch {
       _state.update { it.copy(loading = true) }
-      val records = runCatching { repository.getAll() }.getOrElse { emptyList() }
-      val saved = runCatching { filterStore.load() }.getOrDefault(ReimbursementFilter())
-      val customs = runCatching { categoryStore.load() }.getOrDefault(emptySet())
+      val records = runCatchingCancellable { repository.getAll() }.getOrElse { emptyList() }
+      val saved = runCatchingCancellable { filterStore.load() }.getOrDefault(ReimbursementFilter())
+      val customs = runCatchingCancellable { categoryStore.load() }.getOrDefault(emptySet())
       // loading、records 与 visible/totals 必须在同一次 update 里落下去：
       // 否则 UI 会先读到 loading=false + 旧 visible，闪一下空列表。
       _state.update { current ->
@@ -123,7 +124,7 @@ class ReimbursementViewModel(
    */
   fun refresh() {
     viewModelScope.launch {
-      val records = runCatching { repository.getAll() }.getOrElse { return@launch }
+      val records = runCatchingCancellable { repository.getAll() }.getOrElse { return@launch }
       _state.update { current ->
         current.copy(
           loading = false,
@@ -184,7 +185,7 @@ class ReimbursementViewModel(
         categoryOptions = categoryOptions(it.records, customs),
       )
     }
-    viewModelScope.launch { runCatching { categoryStore.save(customs) } }
+    viewModelScope.launch { runCatchingCancellable { categoryStore.save(customs) } }
     return value
   }
 
@@ -197,9 +198,9 @@ class ReimbursementViewModel(
     val value = category.trim().ifEmpty { ReimbursementCategory.OTHER }
     viewModelScope.launch {
       val updated =
-        runCatching { repository.updateCategoryAndNote(key, value, note) }.getOrDefault(false)
+        runCatchingCancellable { repository.updateCategoryAndNote(key, value, note) }.getOrDefault(false)
       if (!updated) return@launch
-      val records = runCatching { repository.getAll() }.getOrDefault(_state.value.records)
+      val records = runCatchingCancellable { repository.getAll() }.getOrDefault(_state.value.records)
       _state.update {
         it.copy(
           records = records,
@@ -260,7 +261,7 @@ class ReimbursementViewModel(
     if (records.isEmpty() || _state.value.exporting) return
     _state.update { it.copy(exporting = true, actionMessage = null) }
     viewModelScope.launch {
-      val result = runCatching { withContext(ioDispatcher) { exporter.export(records) } }
+      val result = runCatchingCancellable { withContext(ioDispatcher) { exporter.export(records) } }
       val file = result.getOrNull()
       if (file == null) {
         val error = result.exceptionOrNull()
@@ -281,7 +282,7 @@ class ReimbursementViewModel(
   private fun shareExport(file: File) {
     val coordinator = shareCoordinator ?: return
     val outcome =
-      runCatching { coordinator.share(file, XLSX_MIME, "分享报销统计") }
+      runCatchingCancellable { coordinator.share(file, XLSX_MIME, "分享报销统计") }
         .getOrElse {
           ShareOutcome(
             accepted = false,
@@ -304,8 +305,8 @@ class ReimbursementViewModel(
     if (keys.isEmpty() || _state.value.deleting) return
     _state.update { it.copy(deleting = true, actionMessage = null) }
     viewModelScope.launch {
-      val deleted = runCatching { repository.deleteByKeys(keys) }.getOrDefault(0)
-      val records = runCatching { repository.getAll() }.getOrDefault(_state.value.records)
+      val deleted = runCatchingCancellable { repository.deleteByKeys(keys) }.getOrDefault(0)
+      val records = runCatchingCancellable { repository.getAll() }.getOrDefault(_state.value.records)
       _state.update {
         it.copy(
           deleting = false,
@@ -322,7 +323,7 @@ class ReimbursementViewModel(
   /** 打开云备份面板时调用：读取配置状态。 */
   fun refreshBackupStatus() {
     viewModelScope.launch {
-      val configured = runCatching { backup.isConfigured() }.getOrDefault(false)
+      val configured = runCatchingCancellable { backup.isConfigured() }.getOrDefault(false)
       _state.update { it.copy(backupConfigured = configured, backupMessage = null) }
     }
   }
@@ -333,7 +334,7 @@ class ReimbursementViewModel(
     _state.update { it.copy(backupBusy = true, backupMessage = null) }
     viewModelScope.launch {
       val outcome =
-        runCatching { withContext(ioDispatcher) { backup.backup() } }
+        runCatchingCancellable { withContext(ioDispatcher) { backup.backup() } }
           .getOrElse { error ->
             BackupOutcome.Failed(error.message ?: error.javaClass.simpleName)
           }
@@ -361,12 +362,12 @@ class ReimbursementViewModel(
     _state.update { it.copy(backupBusy = true, backupMessage = null) }
     viewModelScope.launch {
       val outcome =
-        runCatching { withContext(ioDispatcher) { backup.restore() } }
+        runCatchingCancellable { withContext(ioDispatcher) { backup.restore() } }
           .getOrElse { error ->
             RestoreOutcome.Failed(error.message ?: error.javaClass.simpleName)
           }
       if (outcome is RestoreOutcome.Success) {
-        val records = runCatching { repository.getAll() }.getOrDefault(_state.value.records)
+        val records = runCatchingCancellable { repository.getAll() }.getOrDefault(_state.value.records)
         _state.update {
           it.copy(
             backupBusy = false,
@@ -401,7 +402,7 @@ class ReimbursementViewModel(
     val filter = transform(_state.value.filter)
     _state.update { it.copy(filter = filter) }
     recompute()
-    viewModelScope.launch { runCatching { filterStore.save(filter) } }
+    viewModelScope.launch { runCatchingCancellable { filterStore.save(filter) } }
   }
 
   private fun recompute() {

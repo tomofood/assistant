@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.assistant.camera.CameraPhoto
+import com.example.assistant.common.runCatchingCancellable
 import com.example.assistant.camera.CameraPhotoStore
 import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.share.ShareOutcome
@@ -41,7 +42,7 @@ class CameraGalleryViewModel(
 
   fun refresh() {
     viewModelScope.launch {
-      val loaded = runCatching { withContext(ioDispatcher) { CameraPhotoStore.list(photosDir) } }
+      val loaded = runCatchingCancellable { withContext(ioDispatcher) { CameraPhotoStore.list(photosDir) } }
       val photos = loaded.getOrNull()
       _state.update { current ->
         if (photos == null) {
@@ -94,7 +95,7 @@ class CameraGalleryViewModel(
     if (photos.isEmpty()) return
     viewModelScope.launch {
       val outcome =
-        runCatching {
+        runCatchingCancellable {
             withContext(ioDispatcher) {
               val result = CameraPhotoStore.delete(photos)
               result to CameraPhotoStore.list(photosDir)
@@ -131,7 +132,7 @@ class CameraGalleryViewModel(
       return
     }
     val outcome =
-      runCatching {
+      runCatchingCancellable {
           shareCoordinator.share(photo.file, mime = "image/jpeg", chooserTitle = "分享现场照片")
         }
         .getOrElse { error ->

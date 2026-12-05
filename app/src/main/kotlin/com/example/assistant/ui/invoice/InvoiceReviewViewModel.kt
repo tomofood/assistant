@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.assistant.common.runCatchingCancellable
 import com.example.assistant.data.reimbursement.ReimbursementRepository
 import com.example.assistant.data.settings.InvoiceScanSettings
 import com.example.assistant.data.settings.InvoiceScanSettingsStore
@@ -27,6 +28,7 @@ import com.example.assistant.mail.ArchiveRetention
 import com.example.assistant.mail.InvoiceScanner
 import com.example.assistant.mail.ReadCancellation
 import com.example.assistant.mail.ReadCancelledException
+import com.example.assistant.security.CredentialUnreadableException
 import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.share.ShareOutcome
 import com.example.assistant.share.shareCoordinator
@@ -152,7 +154,7 @@ class InvoiceReviewViewModel(
   /** 从设置页重新读取默认值；首页 resume 时调用，设置页刚改过也能立即生效。 */
   fun refreshScanDefaults() {
     viewModelScope.launch {
-      val saved = runCatching { scanSettingsStore.read() }.getOrNull() ?: return@launch
+      val saved = runCatchingCancellable { scanSettingsStore.read() }.getOrNull() ?: return@launch
       _scanDefaults.value = saved
     }
   }
@@ -170,7 +172,7 @@ class InvoiceReviewViewModel(
     scanJob =
       viewModelScope.launch {
         try {
-          val saved = runCatching { scanSettingsStore.read() }.getOrNull()
+          val saved = runCatchingCancellable { scanSettingsStore.read() }.getOrNull()
           if (saved != null) _scanDefaults.value = saved
           val effective = (saved ?: _scanDefaults.value).withOverrides(limit, range)
           _lastScan.value = effective
@@ -240,6 +242,9 @@ class InvoiceReviewViewModel(
           _state.value = ReviewUiState.Idle
         } catch (cancelled: CancellationException) {
           _state.value = ReviewUiState.Idle
+        } catch (unreadable: CredentialUnreadableException) {
+          Log.w(TAG, "IMAP credentials unreadable: ${unreadable.javaClass.simpleName}")
+          _state.value = ReviewUiState.Failed("IMAP 凭据无法解密，请到设置页重新填写")
         } catch (error: Exception) {
           Log.w(TAG, "scan failed: ${error.javaClass.simpleName}: ${error.message}")
           _state.value = ReviewUiState.Failed("扫描失败：${error.javaClass.simpleName}")
@@ -294,7 +299,7 @@ class InvoiceReviewViewModel(
       return
     }
     viewModelScope.launch {
-      val result = withContext(Dispatchers.IO) { runCatching { scanner.clearTemporaryFiles() } }
+      val result = withContext(Dispatchers.IO) { runCatchingCancellable { scanner.clearTemporaryFiles() } }
       val freed =
         result.getOrElse { error ->
           Log.w(TAG, "clear temporary failed: ${error.javaClass.simpleName}: ${error.message}")
@@ -510,7 +515,7 @@ class InvoiceReviewViewModel(
       }
     val file =
       withContext(Dispatchers.IO) {
-        runCatching { UnrecognizedFieldLog.write(logsDir, entries) }
+        runCatchingCancellable { UnrecognizedFieldLog.write(logsDir, entries) }
           .onFailure { Log.w(TAG, "log write failed: ${it.javaClass.simpleName}: ${it.message}") }
           .getOrNull()
       }
@@ -545,7 +550,7 @@ class InvoiceReviewViewModel(
       return
     }
     val opened =
-      runCatching {
+      runCatchingCancellable {
           val uri =
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
           context.startActivity(
@@ -568,7 +573,7 @@ class InvoiceReviewViewModel(
     val file = _unrecognizedLog.value ?: return
     viewModelScope.launch {
       val outcome =
-        runCatching {
+        runCatchingCancellable {
             shareCoordinator.share(
               file,
               mime = "text/csv",
@@ -619,7 +624,7 @@ class InvoiceReviewViewModel(
     }
     currentArchive = result.file
     val outcome =
-      runCatching { shareCoordinator.share(result.file) }
+      runCatchingCancellable { shareCoordinator.share(result.file) }
         .getOrElse { error ->
           ShareOutcome(
             accepted = false,

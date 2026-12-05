@@ -54,6 +54,22 @@ class ImapCredentialStoreTest {
       assertNull(store.read())
     }
 
+  @Test
+  fun `坏密文读取抛 CredentialUnreadableException`() =
+    runTest {
+      store.save(credentials)
+      val broken = EncryptedImapCredentialStore(dataStore, ThrowingCipher())
+
+      var thrown: Throwable? = null
+      try {
+        broken.read()
+      } catch (error: Throwable) {
+        thrown = error
+      }
+
+      assertTrue(thrown is CredentialUnreadableException)
+    }
+
   private class InMemoryPreferencesDataStore : DataStore<Preferences> {
     private val state = MutableStateFlow<Preferences>(emptyPreferences())
 
@@ -64,6 +80,14 @@ class ImapCredentialStoreTest {
       state.value = updated
       return updated
     }
+  }
+
+  private class ThrowingCipher : SecretCipher {
+    override fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray =
+      error("not used")
+
+    override fun decrypt(ciphertext: ByteArray, associatedData: ByteArray): ByteArray =
+      error("bad tag")
   }
 
   private class XorCipher : SecretCipher {

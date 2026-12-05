@@ -3,6 +3,7 @@ package com.example.assistant.ui.records
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.assistant.common.runCatchingCancellable
 import com.example.assistant.data.records.ExportTemplateStore
 import com.example.assistant.data.records.createExportTemplateStore
 import com.example.assistant.records.ExportTemplate
@@ -47,7 +48,7 @@ class ExportTemplatesViewModel(
   fun load() {
     viewModelScope.launch {
       val templates =
-        runCatching { withContext(ioDispatcher) { store.load() } }
+        runCatchingCancellable { withContext(ioDispatcher) { store.load() } }
           .getOrDefault(listOf(ExportTemplates.DEFAULT))
       _state.update { it.copy(loading = false, templates = templates) }
     }
@@ -191,7 +192,7 @@ class ExportTemplatesViewModel(
 
     _state.update { it.copy(draft = draft.copy(error = null), message = null) }
     viewModelScope.launch {
-      runCatching {
+      runCatchingCancellable {
           withContext(ioDispatcher) {
             val templates = current.templates.toMutableList()
             if (draft.originalIndex == null) {
@@ -230,7 +231,7 @@ class ExportTemplatesViewModel(
     if (index !in templates.indices) return
     val next = templates.filterIndexed { i, _ -> i != index }
     viewModelScope.launch {
-      runCatching { withContext(ioDispatcher) { store.save(next) } }
+      runCatchingCancellable { withContext(ioDispatcher) { store.save(next) } }
         .onSuccess {
           _state.update { it.copy(templates = next, message = "已删除「${templates[index].name}」") }
         }

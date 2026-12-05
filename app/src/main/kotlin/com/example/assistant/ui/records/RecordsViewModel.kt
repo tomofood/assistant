@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.assistant.backup.RecordsBackup
+import com.example.assistant.common.runCatchingCancellable
 import com.example.assistant.backup.RecordsBackupOutcome
 import com.example.assistant.backup.RecordsBackupService
 import com.example.assistant.backup.RecordsRestoreOutcome
@@ -129,9 +130,9 @@ class RecordsViewModel(
   fun reload() {
     viewModelScope.launch {
       _state.update { it.copy(loading = true) }
-      val records = runCatching { repository.getAll() }.getOrElse { emptyList() }
+      val records = runCatchingCancellable { repository.getAll() }.getOrElse { emptyList() }
       val templates =
-        runCatching { templateStore.load() }.getOrDefault(listOf(ExportTemplates.DEFAULT))
+        runCatchingCancellable { templateStore.load() }.getOrDefault(listOf(ExportTemplates.DEFAULT))
       _state.update {
         it.copy(
           loading = false,
@@ -234,7 +235,7 @@ class RecordsViewModel(
       )
     viewModelScope.launch {
       val saved =
-        runCatching {
+        runCatchingCancellable {
           if (draft.id == null) {
             repository.add(record)
             true
@@ -246,7 +247,7 @@ class RecordsViewModel(
         _state.update { it.copy(draft = draft.copy(error = "保存失败，请重试")) }
         return@launch
       }
-      val records = runCatching { repository.getAll() }.getOrDefault(_state.value.records)
+      val records = runCatchingCancellable { repository.getAll() }.getOrDefault(_state.value.records)
       _state.update { it.copy(records = records, draft = null) }
       refreshOptions()
       recompute()
@@ -261,7 +262,7 @@ class RecordsViewModel(
     if (rows.isEmpty() || _state.value.exporting) return
     _state.update { it.copy(exporting = true, message = null) }
     viewModelScope.launch {
-      val result = runCatching { withContext(ioDispatcher) { exporter.export(rows, template) } }
+      val result = runCatchingCancellable { withContext(ioDispatcher) { exporter.export(rows, template) } }
       _state.update { it.copy(exporting = false) }
       val file = result.getOrNull()
       if (file == null) {
@@ -279,7 +280,7 @@ class RecordsViewModel(
    */
   private fun shareExport(file: File, onFailure: (String) -> Unit) {
     val outcome =
-      runCatching { shareCoordinator.share(file, XLSX_MIME, "分享工作记录") }
+      runCatchingCancellable { shareCoordinator.share(file, XLSX_MIME, "分享工作记录") }
         .getOrElse { ShareOutcome(accepted = false, reason = "分享异常：${it.javaClass.simpleName}", message = "") }
     if (!outcome.accepted) {
       onFailure("分享失败：${outcome.reason ?: "未知原因"}（文件：${file.name}）")
@@ -345,7 +346,7 @@ class RecordsViewModel(
       var added = rows.size
       var duplicates: List<Int> = emptyList()
       val result =
-        runCatching {
+        runCatchingCancellable {
           withContext(ioDispatcher) {
             if (replace) {
               // 快照以 Room 为准，不用可能过期的界面缓存。
@@ -361,7 +362,7 @@ class RecordsViewModel(
             }
           }
         }
-      val records = runCatching { repository.getAll() }.getOrDefault(existing)
+      val records = runCatchingCancellable { repository.getAll() }.getOrDefault(existing)
       _state.update { current ->
         current.copy(
           importBusy = false,
@@ -493,7 +494,7 @@ class RecordsViewModel(
     if (rows.isEmpty() || _state.value.exporting) return
     _state.update { it.copy(exporting = true, actionMessage = null) }
     viewModelScope.launch {
-      val result = runCatching { withContext(ioDispatcher) { exporter.export(rows, template) } }
+      val result = runCatchingCancellable { withContext(ioDispatcher) { exporter.export(rows, template) } }
       _state.update { it.copy(exporting = false) }
       val file = result.getOrNull()
       if (file == null) {
@@ -511,7 +512,7 @@ class RecordsViewModel(
   fun refreshTemplates() {
     viewModelScope.launch {
       val templates =
-        runCatching { templateStore.load() }.getOrDefault(listOf(ExportTemplates.DEFAULT))
+        runCatchingCancellable { templateStore.load() }.getOrDefault(listOf(ExportTemplates.DEFAULT))
       _state.update { it.copy(templates = templates) }
     }
   }
@@ -525,8 +526,8 @@ class RecordsViewModel(
     if (ids.isEmpty() || _state.value.deleting) return
     _state.update { it.copy(deleting = true, actionMessage = null) }
     viewModelScope.launch {
-      val deleted = runCatching { repository.deleteByIds(ids) }.getOrDefault(0)
-      val records = runCatching { repository.getAll() }.getOrDefault(_state.value.records)
+      val deleted = runCatchingCancellable { repository.deleteByIds(ids) }.getOrDefault(0)
+      val records = runCatchingCancellable { repository.getAll() }.getOrDefault(_state.value.records)
       _state.update {
         it.copy(
           deleting = false,
@@ -544,7 +545,7 @@ class RecordsViewModel(
 
   fun refreshBackupStatus() {
     viewModelScope.launch {
-      val configured = runCatching { backup.isConfigured() }.getOrDefault(false)
+      val configured = runCatchingCancellable { backup.isConfigured() }.getOrDefault(false)
       _state.update { it.copy(backupConfigured = configured) }
     }
   }
@@ -554,7 +555,7 @@ class RecordsViewModel(
     _state.update { it.copy(backupBusy = true, backupMessage = null) }
     viewModelScope.launch {
       val outcome =
-        runCatching { withContext(ioDispatcher) { backup.backup() } }
+        runCatchingCancellable { withContext(ioDispatcher) { backup.backup() } }
           .getOrElse { error ->
             RecordsBackupOutcome.Failed(error.message ?: error.javaClass.simpleName)
           }
@@ -579,7 +580,7 @@ class RecordsViewModel(
     _state.update { it.copy(backupBusy = true, backupMessage = null) }
     viewModelScope.launch {
       val outcome =
-        runCatching { withContext(ioDispatcher) { backup.restore() } }
+        runCatchingCancellable { withContext(ioDispatcher) { backup.restore() } }
           .getOrElse { error ->
             RecordsRestoreOutcome.Failed(error.message ?: error.javaClass.simpleName)
           }
@@ -599,7 +600,7 @@ class RecordsViewModel(
             it.copy(backupBusy = false, backupMessage = "恢复失败：${outcome.message}")
           }
         is RecordsRestoreOutcome.Success -> {
-          val records = runCatching { repository.getAll() }.getOrDefault(_state.value.records)
+          val records = runCatchingCancellable { repository.getAll() }.getOrDefault(_state.value.records)
           _state.update {
             it.copy(
               records = records,

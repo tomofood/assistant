@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.assistant.mail.ImapCredentials
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -34,11 +35,17 @@ internal class EncryptedImapCredentialStore(
   override suspend fun read(): ImapCredentials? =
     withContext(Dispatchers.IO) {
       val sealed = dataStore.data.first()[CREDENTIALS_KEY] ?: return@withContext null
-      val plaintext = cipher.decrypt(sealed.hexToBytes(), ASSOCIATED_DATA)
       try {
-        JSON.decodeFromString(ImapCredentials.serializer(), plaintext.decodeToString())
-      } finally {
-        plaintext.fill(0)
+        val plaintext = cipher.decrypt(sealed.hexToBytes(), ASSOCIATED_DATA)
+        try {
+          JSON.decodeFromString(ImapCredentials.serializer(), plaintext.decodeToString())
+        } finally {
+          plaintext.fill(0)
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        throw CredentialUnreadableException(error)
       }
     }
 

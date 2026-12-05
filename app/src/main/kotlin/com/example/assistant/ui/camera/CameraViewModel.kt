@@ -6,6 +6,7 @@ import androidx.camera.core.CameraSelector
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.assistant.camera.CameraSettingsStore
+import com.example.assistant.common.runCatchingCancellable
 import com.example.assistant.camera.GeoPoint
 import com.example.assistant.camera.LocationProvider
 import com.example.assistant.camera.WatermarkPainter
@@ -92,7 +93,7 @@ class CameraViewModel(
     CameraSession.customDate = settings.date
     _state.update { it.copy(settingsOpen = false, settings = settings) }
     viewModelScope.launch {
-      runCatching { store.save(settings) }
+      runCatchingCancellable { store.save(settings) }
         .onFailure { Log.w(TAG, "save settings failed: ${it.javaClass.simpleName}: ${it.message}") }
     }
   }
@@ -104,7 +105,7 @@ class CameraViewModel(
     if (!locationProvider.hasPermission()) return
     _state.update { it.copy(locating = true) }
     viewModelScope.launch {
-      val point = runCatching { locationProvider.current() }.getOrNull()
+      val point = runCatchingCancellable { locationProvider.current() }.getOrNull()
       _state.update { it.copy(point = point, locating = false) }
     }
   }
@@ -178,7 +179,7 @@ class CameraViewModel(
     leftForShare = false
     viewModelScope.launch {
       val outcome =
-        runCatching {
+        runCatchingCancellable {
             shareCoordinator.share(
               file = file,
               mime = "image/jpeg",

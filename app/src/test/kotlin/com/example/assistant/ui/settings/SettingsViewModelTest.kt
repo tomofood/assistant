@@ -8,6 +8,7 @@ import com.example.assistant.data.settings.RecordSettingsStore
 import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.mail.ImapCredentials
 import com.example.assistant.mail.ImapValidator
+import com.example.assistant.security.CredentialUnreadableException
 import com.example.assistant.security.ImapCredentialStore
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,15 @@ class SettingsViewModelTest {
     override suspend fun clear() {
       credentials = null
     }
+  }
+
+  private class UnreadableImapStore : ImapCredentialStore {
+    override suspend fun read(): ImapCredentials? =
+      throw CredentialUnreadableException(IllegalStateException("bad tag"))
+
+    override suspend fun save(credentials: ImapCredentials) = Unit
+
+    override suspend fun clear() = Unit
   }
 
   private class FakeSettingsStore(var settings: RecordSettings? = null) : RecordSettingsStore {
@@ -93,7 +103,7 @@ class SettingsViewModelTest {
   }
 
   private fun viewModel(
-    imapStore: FakeImapStore = FakeImapStore(),
+    imapStore: ImapCredentialStore = FakeImapStore(),
     settingsStore: FakeSettingsStore = FakeSettingsStore(),
     validator: FakeValidator = FakeValidator(),
     probe: FakeProbe = FakeProbe(),
@@ -106,6 +116,18 @@ class SettingsViewModelTest {
     ossProbe = probe,
     ioDispatcher = dispatcher,
   )
+
+  @Test
+  fun `凭据无法解密时提示重新填写`() = runTest(dispatcher) {
+    val vm = viewModel(imapStore = UnreadableImapStore())
+    advanceUntilIdle()
+
+    val state = vm.state.value
+    assertFalse(state.loading)
+    assertEquals("", state.imapUser)
+    assertEquals("已保存的凭据无法解密，请重新填写", state.imapMessage)
+    assertTrue(state.imapMessageIsError)
+  }
 
   @Test
   fun `加载时回填邮箱与 OSS 配置，Secret 只显示已保存标记`() = runTest(dispatcher) {
