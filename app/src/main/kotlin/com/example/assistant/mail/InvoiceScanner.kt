@@ -3,22 +3,15 @@ package com.example.assistant.mail
 import android.content.Context
 import android.util.Log
 import com.example.assistant.invoice.AttachmentFileName
-import com.example.assistant.invoice.AmountSource
 import com.example.assistant.invoice.DownloadedAttachment
 import com.example.assistant.invoice.FileNameSanitizer
-import com.example.assistant.invoice.InvoiceFallback
+import com.example.assistant.invoice.InvoiceFieldResolver
 import com.example.assistant.invoice.InvoiceGroupResult
 import com.example.assistant.invoice.InvoiceGrouper
-import com.example.assistant.invoice.InvoiceMetadata
 import com.example.assistant.invoice.InvoiceMetadataReader
-import com.example.assistant.invoice.InvoiceNumberParser
-import com.example.assistant.invoice.InvoiceNumberSource
 import com.example.assistant.invoice.InvoicePreview
 import com.example.assistant.invoice.InvoiceScanRange
-import com.example.assistant.invoice.InvoiceSummaryParser
-import com.example.assistant.invoice.PdfEmbeddedFile
 import com.example.assistant.invoice.PdfTextExtractor
-import com.example.assistant.invoice.SellerSource
 import com.example.assistant.invoice.sha256Prefix16
 import com.example.assistant.security.createImapCredentialStore
 import com.example.assistant.security.maskEmail
@@ -70,12 +63,9 @@ class InvoiceScanner internal constructor(
 ) {
   private val workspace = DownloadWorkspace(filesDir)
   private val grouper = InvoiceGrouper(workspace.invoicesDir, workspace.extractedDir)
-  private val metadataReader = InvoiceMetadataReader()
-  private val summaryParser = InvoiceSummaryParser()
-  private val numberParser = InvoiceNumberParser(summaryParser)
-
-  /** PDFBox 的 CMap 资源要先 `init`，所以必须带 Context；null 时只用于不解析 PDF 的路径。 */
-  private val pdfTextExtractor = PdfTextExtractor(context)
+  /** 五字段解析；PDFBox 的 CMap 资源要先 `init`，所以必须带 Context。 */
+  private val fieldResolver =
+    InvoiceFieldResolver(workspace.invoicesDir, PdfTextExtractor(context))
 
   /** 最终发票目录 `invoices/`（含隐藏的 `.downloads` 暂存）。 */
   val invoicesDir: File
@@ -125,247 +115,11 @@ class InvoiceScanner internal constructor(
    * 不抛异常。读不到的字段留给 [parsePdf] 用 PDF 兜底，这里不做二次猜测。
    * 逐字段来源由 [InvoiceMetadataReader] 记在 `sources`。
    */
-  fun parseMetadata(previews: List<InvoicePreview>): List<InvoicePreview> {
-    val parsed = previews.map { preview ->
-      val parsedFrom = preview.parsedFrom
-      if (parsedFrom == null) return@map preview
+  fun parseMetadata(previews: List<InvoicePreview>): List<InvoicePreview> =
+    fieldResolver.parseMetadata(previews)
 
-      val invoiceDir = File(invoicesDir, preview.stableId)
-      val metadata = metadataReader.read(invoiceDir, parsedFrom)
-      if (metadata == null) {
-        Log.w(
-          TAG,
-          "metadata failed stableId=${preview.stableId} file=${preview.fileName} parsedFrom=$parsedFrom",
-        )
-        return@map preview
-      }
-
-      Log.i(
-        TAG,
-        "metadata stableId=${preview.stableId} type=${preview.sourceType} " +
-          "parsedFrom=$parsedFrom ${metadata.describe()}",
-      )
-      preview.copy(
-        invoiceNumber = metadata.invoiceNumber,
-        displayDate = metadata.displayDate,
-        amountCents = metadata.amountCents,
-        seller = metadata.seller,
-        project = metadata.project,
-      )
-    }
-
-    Log.i(
-      TAG,
-      "metadata done total=${parsed.size} skipped=${parsed.count { it.parsedFrom == null }} " +
-        "withNumber=${parsed.count { it.invoiceNumber != null }} " +
-        "withDate=${parsed.count { it.displayDate != null }} " +
-        "withAmount=${parsed.count { it.amountCents != null }} " +
-        "withSeller=${parsed.count { it.seller != null }} " +
-        "withProject=${parsed.count { it.project != null }}",
-    )
-    return parsed
-  }
-
-  /**
-   * 从 PDF 文本补字段，**OFD/XML 优先、PDF 兜底**：
-   * - **类型 1**（`parsedFrom == null`）：`invoiceNumber` 走 [InvoiceNumberParser] 的优先级
-   *   （文件名 20 位数字 → PDF 全文唯一 20 位数字 → null），`amountCents` 走
-   *   [InvoiceSummaryParser.parse] 的三层裁决（大写为主、数字印证），`displayDate` 取 PDF
-   *   **开票日期**；出行日期优先只在 OFD/XML 分支实现；
-   * - **有 `parsedFrom`**：OFD/XML 已读到的字段**不覆盖**，只补仍为 null 的字段；
-   *   号码仍按文件名 → PDF 唯一 20 位数字；铁路票的 `project` 已由 XBRL 拼成「车票：A-B」，不覆盖。
-   *
-   * 纯视觉 OFD（只有页面/图片，`CustomData` 与 `CustomTag.xml` 都没有）读出来全 null，
-   * 由 [InvoiceFallback.isDigitalInvoice] 判为「不是数电票」，按类型 1 走 PDF，避免五字段全空。
-   *
-   * PDF 打不开或文本为空时保留原字段并记 warning，不抛异常。
-   */
-  fun parsePdf(previews: List<InvoicePreview>): List<InvoicePreview> {
-    var type1 = 0
-    var cmapUpper = 0
-    var upper = 0
-    var digits = 0
-    var fallback = 0
-    var embeddedAmount = 0
-    var unresolved = 0
-    var numberFromName = 0
-    var numberFromText = 0
-    var numberEmbedded = 0
-    var numberNull = 0
-
-    val result =
-      previews.map { preview ->
-        val file = File(File(invoicesDir, preview.stableId), preview.fileName)
-        val pdf =
-          runCatching { if (file.isFile) pdfTextExtractor.extract(file) else null }.getOrNull()
-        val text = pdf?.text
-        val isType1 = preview.parsedFrom == null
-        val digitalInvoice =
-          InvoiceFallback.isDigitalInvoice(
-            parsedFrom = preview.parsedFrom,
-            seller = preview.seller,
-            invoiceNumber = preview.invoiceNumber,
-            amountCents = preview.amountCents,
-          )
-        // PDF 内嵌 XML（12306 铁路票）优先于票面文本；有 OFD/XML 时不走这条。
-        val embedded = if (isType1) readEmbeddedMetadata(pdf?.embeddedFiles.orEmpty()) else null
-        val base = applyEmbeddedMetadata(preview, embedded)
-        if (text.isNullOrBlank()) {
-          if (isType1 && base.amountCents == null) unresolved++
-          Log.w(
-            TAG,
-            "pdf failed stableId=${preview.stableId} type=${preview.sourceType} " +
-              "file=${preview.fileName} exists=${file.isFile} embedded=${embedded != null}",
-          )
-          // PDF 读不出时仍按销售方/文件名补餐饮票的项目，避免本可识别的票落到「未识别」。
-          // digitalInvoice 固定 false：数电票的既有行为（PDF 读不出就留 null）不在这里改。
-          val fallbackProject =
-            if (base.project == null) {
-              summaryParser.resolveProject(
-                pdfText = null,
-                digitalInvoice = false,
-                seller = base.seller,
-                fileName = base.fileName,
-              )
-            } else {
-              null
-            }
-          return@map if (fallbackProject != null) base.copy(project = fallbackProject) else base
-        }
-
-        val summary = summaryParser.parse(text, pdf.variants)
-        // 号码：OFD/XML 或内嵌 XML 已给出就不再用 PDF；否则走文件名 → PDF 唯一 20 位。
-        val number =
-          if (base.invoiceNumber == null) numberParser.parse(base.fileName, text) else null
-        val seller = base.seller ?: summary?.seller
-        val project =
-          base.project
-            ?: summaryParser.resolveProject(
-              pdfText = text,
-              digitalInvoice = digitalInvoice,
-              seller = seller,
-              fileName = base.fileName,
-            )
-
-        val updated =
-          base.copy(
-            invoiceNumber = base.invoiceNumber ?: number?.invoiceNumber,
-            amountCents = base.amountCents ?: summary?.amountCents,
-            amountSource = base.amountSource ?: summary?.amountSource,
-            displayDate = base.displayDate ?: summary?.displayDate,
-            project = project,
-            seller = seller,
-            sellerSource =
-              if (base.seller == null && summary?.seller != null) summary.sellerSource
-              else base.sellerSource,
-          )
-
-        if (isType1) {
-          type1++
-          when {
-            updated.amountCents == null -> unresolved++
-            embedded?.amountCents != null -> embeddedAmount++
-            else ->
-              when (summary?.amountSource) {
-                AmountSource.CMAP_UPPER -> cmapUpper++
-                AmountSource.UPPER -> upper++
-                AmountSource.DIGITS -> digits++
-                AmountSource.FALLBACK -> fallback++
-                // MANUAL 只由打包前的编辑产生，扫描阶段不可能出现。
-                AmountSource.MANUAL -> Unit
-                null -> unresolved++
-              }
-          }
-          when {
-            embedded?.invoiceNumber != null -> numberEmbedded++
-            number?.source == InvoiceNumberSource.FILE_NAME -> numberFromName++
-            number?.source == InvoiceNumberSource.PDF_TEXT -> numberFromText++
-            else -> numberNull++
-          }
-          number?.warnings?.forEach {
-            Log.w(TAG, "pdf number warn stableId=${preview.stableId}: $it")
-          }
-        }
-
-        Log.i(
-          TAG,
-          "pdf stableId=${preview.stableId} type=${preview.sourceType} file=${preview.fileName} " +
-            "embedded=${embedded != null} number=${updated.invoiceNumber} " +
-            "numberSource=${if (embedded?.invoiceNumber != null) "PDF_EMBEDDED" else number?.source} " +
-            "amount=${updated.amountCents} " +
-            "source=${if (embedded?.amountCents != null) "PDF_EMBEDDED" else summary?.amountSource} " +
-            "candidates=${summary?.amountCandidates ?: emptyList<Int>()} " +
-            "date=${updated.displayDate} project=${updated.project} " +
-            "seller=${updated.seller} sellerSource=${updated.sellerSource} " +
-            "cmap=${summary?.cmapReadings?.joinToString { "${it.fontName}[u=${it.uppers} f=${it.figures}]" } ?: "-"}",
-        )
-        summary?.warnings?.forEach { Log.w(TAG, "pdf warn stableId=${preview.stableId}: $it") }
-        updated
-      }
-
-    Log.i(
-      TAG,
-      "pdf done total=${result.size} type1=$type1 amountCmap=$cmapUpper " +
-        "amountUpper=$upper amountDigits=$digits " +
-        "amountFallback=$fallback amountEmbedded=$embeddedAmount amountNull=$unresolved " +
-        "numberFileName=$numberFromName numberPdfText=$numberFromText " +
-        "numberEmbedded=$numberEmbedded numberNull=$numberNull " +
-        "withNumber=${result.count { it.invoiceNumber != null }} " +
-        "withProject=${result.count { it.project != null }} " +
-        "withAmount=${result.count { it.amountCents != null }} " +
-        "withSellerPdf=${result.count { it.sellerSource == SellerSource.PDF }} " +
-        "withSellerEmbedded=${result.count { it.sellerSource == SellerSource.PDF_EMBEDDED }}",
-    )
-    return result
-  }
-
-  /**
-   * 从 PDF 内嵌文件里找铁路 XML（12306 的 `rai_issuer_*.xml`）。
-   *
-   * 只认 `rai_issuer_*.xml`；其他内嵌 XML 不猜，交给 PDF 文本兜底。
-   */
-  private fun readEmbeddedMetadata(files: List<PdfEmbeddedFile>): InvoiceMetadata? {
-    if (files.isEmpty()) return null
-    val candidates =
-      files.filter { file ->
-        file.name.endsWith(".xml", ignoreCase = true) &&
-          file.name.substringAfterLast('/').startsWith("rai_issuer", ignoreCase = true)
-      }
-    if (candidates.size != 1) {
-      if (candidates.size > 1) {
-        Log.w(
-          TAG,
-          "pdf 内嵌 XML 有 ${candidates.size} 个，无法确定，跳过：${candidates.map { it.name }}",
-        )
-      }
-      return null
-    }
-    val file = candidates[0]
-    return metadataReader.readEmbeddedXml("pdf-embedded:${file.name}", file.bytes)?.also { metadata ->
-      Log.i(
-        TAG,
-        "pdf embedded ${file.name} ${metadata.describe()} sources=${metadata.sources.values}",
-      )
-    }
-  }
-
-  /** 内嵌 XML 只补 null，不覆盖已有字段（OFD/XML 优先）。 */
-  private fun applyEmbeddedMetadata(
-    preview: InvoicePreview,
-    metadata: InvoiceMetadata?,
-  ): InvoicePreview {
-    if (metadata == null) return preview
-    return preview.copy(
-      invoiceNumber = preview.invoiceNumber ?: metadata.invoiceNumber,
-      displayDate = preview.displayDate ?: metadata.displayDate,
-      amountCents = preview.amountCents ?: metadata.amountCents,
-      seller = preview.seller ?: metadata.seller,
-      project = preview.project ?: metadata.project,
-      sellerSource =
-        if (preview.seller == null && metadata.seller != null) SellerSource.PDF_EMBEDDED
-        else preview.sellerSource,
-    )
-  }
+  fun parsePdf(previews: List<InvoicePreview>): List<InvoicePreview> =
+    fieldResolver.parsePdf(previews)
 
   /**
    * 第一阶段：只拉最近 [limit] 封邮件的头部，返回时间范围内的候选 UID。

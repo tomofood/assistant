@@ -142,7 +142,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w \
 | `ui/*` | Compose 页面 + ViewModel；**无 DI**，`from(context)` 手工装配 |
 | `ui/components` | `AppScaffold` / `FilterCard` / `BatchToolbar` / `ListHeader` / `RecordRow` / `DataTable` / `TotalBar` / `AppDialogs` / `DatePickers` / `MonthCalendar` / `CloudBackupDialog` / `ButtonIcon` |
 | `mail/` | `InvoiceScanner` 编排：IMAP、取邮件、下载、临时文件生命周期 |
-| `invoice/` | 纯 Kotlin：分组、元数据、PDF 文本、金额/号码裁决、补全、打包、餐饮词表、未识别日志 |
+| `invoice/` | 纯 Kotlin：分组、字段解析（InvoiceFieldResolver）、元数据、PDF 文本、金额/号码裁决、补全、打包、餐饮词表、未识别日志 |
 | `reimbursement/` `records/` | 报销/工作记录领域层（纯 Kotlin） |
 | `camera/` | 拍照：`WatermarkSettings`（DataStore `camera_settings`）、`WatermarkLayout`（四角 + 块内几何）、`WatermarkPainter`、`CameraPhotoStore`、`LocationProvider` |
 | `export/` `backup/` `security/` `share/` | OOXML 写入；OSS 签名/客户端/两套备份；Tink 凭据；系统分享 |

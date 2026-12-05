@@ -19,6 +19,7 @@ import com.example.assistant.share.shareCoordinator
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +53,7 @@ class CameraViewModel(
   private val locationProvider: LocationProvider,
   private val shareCoordinator: ShareCoordinator,
   private val today: () -> LocalDate = { LocalDate.now() },
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
   private val photosDir = File(appContext.filesDir, "photos")
 
@@ -134,7 +136,7 @@ class CameraViewModel(
       val content = settings.content(_state.value.point, today())
       val target = File(photosDir, "现场拍照-${TimeFormats.FILE_STAMP.format(LocalDateTime.now())}.jpg")
       val ok =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
           WatermarkPainter.paint(raw, target, content, settings)
         }
       raw.delete()

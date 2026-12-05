@@ -33,6 +33,7 @@ import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.share.ShareOutcome
 import com.example.assistant.share.shareCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,6 +98,7 @@ class InvoiceReviewViewModel(
   private val scanSettingsStore: InvoiceScanSettingsStore,
   private val reimbursementRepository: ReimbursementRepository,
   private val appContext: Context? = null,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
   private val bundler = InvoiceBundler(scanner.invoicesDir, java.io.File(filesDir, "archives"))
   private val logsDir = java.io.File(filesDir, "logs")
@@ -299,7 +301,7 @@ class InvoiceReviewViewModel(
       return
     }
     viewModelScope.launch {
-      val result = withContext(Dispatchers.IO) { runCatchingCancellable { scanner.clearTemporaryFiles() } }
+      val result = withContext(ioDispatcher) { runCatchingCancellable { scanner.clearTemporaryFiles() } }
       val freed =
         result.getOrElse { error ->
           Log.w(TAG, "clear temporary failed: ${error.javaClass.simpleName}: ${error.message}")
@@ -514,7 +516,7 @@ class InvoiceReviewViewModel(
         }
       }
     val file =
-      withContext(Dispatchers.IO) {
+      withContext(ioDispatcher) {
         runCatchingCancellable { UnrecognizedFieldLog.write(logsDir, entries) }
           .onFailure { Log.w(TAG, "log write failed: ${it.javaClass.simpleName}: ${it.message}") }
           .getOrNull()
