@@ -212,7 +212,7 @@ keyPassword=<口令>
 
 ## 6. Android 配置
 
-- 清单只申 `INTERNET`；`<queries>` 只声明 `ACTION_SEND`；`allowBackup="false"`；`windowSoftInputMode="adjustResize"`。
+- 清单申 `INTERNET`、`CAMERA` 与定位（拍照 tab）；`<queries>` 只声明 `ACTION_SEND`；`allowBackup="false"`；`windowSoftInputMode="adjustResize"`。
 - FileProvider `${applicationId}.fileprovider`；缺 `file_paths` 映射会报 `Failed to find configured root…`。
 - 主题由 Compose 接管，`enableEdgeToEdge()`，页面自处理 insets；图标五密度 + adaptive icon。
 

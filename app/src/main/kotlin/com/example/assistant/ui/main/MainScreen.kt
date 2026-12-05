@@ -62,6 +62,8 @@ import com.example.assistant.ui.components.AppConfirmDialog
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.components.ButtonIcon
 import com.example.assistant.ui.components.RecordRow
+import com.example.assistant.ui.format.amountLabel
+import com.example.assistant.ui.format.dateLabel
 import com.example.assistant.ui.invoice.InvoiceEditDialog
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
 import com.example.assistant.ui.invoice.InvoiceSelection
@@ -69,7 +71,6 @@ import com.example.assistant.ui.invoice.ReviewUiState
 import com.example.assistant.ui.invoice.UnrecognizedLogPrompt
 import com.example.assistant.ui.theme.Dimens
 import com.example.assistant.ui.theme.Theme
-import java.math.BigDecimal
 import java.time.LocalDate
 
 /**
@@ -191,6 +192,7 @@ internal fun InvoiceHomeScreen(
   val clearEnabled = state is ReviewUiState.Idle || state is ReviewUiState.Failed
   val canPack =
     scanned.isNotEmpty() &&
+      (!batchMode || selectedIds.isNotEmpty()) &&
       state !is ReviewUiState.Scanning &&
       state !is ReviewUiState.Packing &&
       state !is ReviewUiState.Editing
@@ -549,8 +551,8 @@ private fun InvoiceRow(
   containerColor: androidx.compose.ui.graphics.Color,
 ) {
   RecordRow(
-    date = invoice.displayDate?.toString() ?: "未识别",
-    amountText = invoice.amountCents?.let { moneyLabel(it.toLong()) } ?: "未识别",
+    date = dateLabel(invoice.displayDate),
+    amountText = amountLabel(invoice.amountCents),
     selected = checked,
     batchMode = showCheckbox,
     onToggle = onToggle,
@@ -609,9 +611,6 @@ private fun ListFooter(
     }
   }
 }
-
-private fun moneyLabel(cents: Long): String =
-  "¥" + BigDecimal.valueOf(cents, 2).toPlainString()
 
 @Preview(showBackground = true, showSystemUi = true)
 @Composable

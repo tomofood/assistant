@@ -1,10 +1,10 @@
 package com.example.assistant.camera
 
+import com.example.assistant.common.TimeFormats
 import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** 一张已保存的现场拍照成品。 */
 data class CameraPhoto(
@@ -33,7 +33,6 @@ data class CameraPhotoDeleteResult(
 object CameraPhotoStore {
   const val PREFIX = "现场拍照-"
   private const val TEMP_PREFIX = "capture-"
-  private val NAME_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
   private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg")
 
   fun list(photosDir: File): List<CameraPhoto> =
@@ -60,7 +59,7 @@ object CameraPhotoStore {
   /** 文件名解析失败时回退最后修改时间，保证历史文件也能显示。 */
   fun timeOf(file: File): LocalDateTime {
     val raw = file.name.removePrefix(PREFIX).substringBeforeLast('.')
-    return runCatching { LocalDateTime.parse(raw, NAME_TIME) }
+    return runCatching { LocalDateTime.parse(raw, TimeFormats.FILE_STAMP) }
       .getOrElse {
         LocalDateTime.ofInstant(
           Instant.ofEpochMilli(file.lastModified()),

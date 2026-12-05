@@ -110,15 +110,3 @@ fun LoadingButton(
     }
   }
 }
-
-/** 危险操作文字按钮（删除等）。 */
-@Composable
-fun DestructiveTextButton(
-  text: String,
-  onClick: () -> Unit,
-  enabled: Boolean = true,
-) {
-  TextButton(onClick = onClick, enabled = enabled) {
-    Text(text, color = MaterialTheme.colorScheme.error)
-  }
-}

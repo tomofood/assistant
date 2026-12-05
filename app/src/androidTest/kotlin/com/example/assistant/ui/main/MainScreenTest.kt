@@ -2,6 +2,8 @@ package com.example.assistant.ui.main
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -61,10 +63,25 @@ class MainScreenTest {
       )
     setContent(state = ReviewUiState.Idle, rows = rows, selected = setOf("a"))
 
-    composeTestRule.onNodeWithText("批量选择").performClick()
-
     composeTestRule.onNodeWithText("全选").assertExists()
     composeTestRule.onNodeWithText("已选 1 / 共 2 张 · ¥12.50").assertExists()
+  }
+
+  @Test
+  fun batchMode_withNothingSelected_disablesPack() {
+    val rows =
+      listOf(
+        invoice("a", "车票：南昌西-安庆", LocalDate.of(2026, 11, 20), 1250),
+        invoice("b", "餐饮费", LocalDate.of(2026, 11, 18), 10000),
+      )
+    setContent(state = ReviewUiState.Idle, rows = rows, selected = emptySet())
+
+    composeTestRule.onNodeWithText("打包并分享").assertIsEnabled()
+
+    composeTestRule.onNodeWithText("批量选择").performClick()
+
+    composeTestRule.onNodeWithText("未选择发票 · 共 2 张").assertExists()
+    composeTestRule.onNodeWithText("打包并分享").assertIsNotEnabled()
   }
 
   @Test

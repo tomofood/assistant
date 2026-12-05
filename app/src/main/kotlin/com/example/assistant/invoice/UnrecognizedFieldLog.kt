@@ -1,9 +1,9 @@
 package com.example.assistant.invoice
 
+import com.example.assistant.common.TimeFormats
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /** 日志里的一行：一张有未识别字段的发票，以及它是怎么被处理的。 */
 data class UnrecognizedFieldEntry(
@@ -35,7 +35,6 @@ object UnrecognizedFieldLog {
 
   private const val FILE_PREFIX = "未识别字段-"
   private const val FILE_SUFFIX = ".csv"
-  private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 
   /** 保留最近几份日志；更早的在写入时清理。 */
   const val KEEP_FILES = 10
@@ -86,7 +85,7 @@ object UnrecognizedFieldLog {
   ): File? {
     if (entries.isEmpty()) return null
     logsDir.mkdirs()
-    val file = File(logsDir, "$FILE_PREFIX${STAMP.format(now)}$FILE_SUFFIX")
+    val file = File(logsDir, "$FILE_PREFIX${TimeFormats.FILE_STAMP.format(now)}$FILE_SUFFIX")
     file.writeText("\uFEFF" + toCsv(entries), Charsets.UTF_8)
     prune(logsDir)
     return file

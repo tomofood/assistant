@@ -1,11 +1,11 @@
 package com.example.assistant.records
 
+import com.example.assistant.common.TimeFormats
 import com.example.assistant.export.XlsxCell
 import com.example.assistant.export.XlsxWriter
 import java.io.File
 import java.math.BigDecimal
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /** 导出接口；测试用假实现捕获导出的行。 */
 interface RecordExportSink {
@@ -131,7 +131,7 @@ class RecordExporter(
 
   private fun uniqueFile(time: LocalDateTime): File {
     exportsDir.mkdirs()
-    val stamp = time.format(FILE_STAMP)
+    val stamp = time.format(TimeFormats.FILE_STAMP)
     var candidate = File(exportsDir, "工作记录-$stamp.xlsx")
     var suffix = 1
     while (candidate.exists()) {
@@ -146,6 +146,5 @@ class RecordExporter(
 
     const val SHEET_NAME = "工作记录"
 
-    private val FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
   }
 }

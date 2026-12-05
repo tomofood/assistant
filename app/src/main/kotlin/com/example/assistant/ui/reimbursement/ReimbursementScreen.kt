@@ -71,6 +71,9 @@ import com.example.assistant.ui.components.AppDateRangePickerDialog
 import com.example.assistant.ui.components.AppEditDialog
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.components.CloudBackupDialog
+import com.example.assistant.ui.format.amountLabel
+import com.example.assistant.ui.format.dateLabel
+import com.example.assistant.ui.format.totalLine
 import com.example.assistant.ui.theme.Dimens
 
 /**
@@ -252,7 +255,7 @@ fun ReimbursementScreen(viewModel: ReimbursementViewModel) {
     }
 
     TotalBar(
-      text = totalLine(state.totals.count, state.totals.totalCents),
+      text = totalLine(state.totals.count, state.totals.totalCents, "张"),
       trailing =
         if (state.totals.missingAmountCount > 0) "${state.totals.missingAmountCount} 张金额未识别"
         else null,

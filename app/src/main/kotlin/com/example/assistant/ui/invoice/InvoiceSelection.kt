@@ -18,6 +18,7 @@ internal object InvoiceSelection {
     selectedIds: Set<String>,
     batchMode: Boolean,
   ): String {
+    if (batchMode && selectedIds.isEmpty()) return "未选择发票 · 共 ${all.size} 张"
     val rows = rows(all, selectedIds)
     val money = BundlePlan.of(rows).totalYuan?.let { "¥$it" } ?: "金额未识别"
     val selectedCount = if (selectedIds.isEmpty()) 0 else rows.size

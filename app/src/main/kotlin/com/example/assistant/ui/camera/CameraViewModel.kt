@@ -11,13 +11,13 @@ import com.example.assistant.camera.LocationProvider
 import com.example.assistant.camera.WatermarkPainter
 import com.example.assistant.camera.WatermarkSettings
 import com.example.assistant.camera.createCameraSettingsStore
+import com.example.assistant.common.TimeFormats
 import com.example.assistant.share.ShareCoordinator
 import com.example.assistant.share.ShareOutcome
 import com.example.assistant.share.shareCoordinator
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -117,7 +117,7 @@ class CameraViewModel(
   /** CameraX 的目标文件；拍完由 [onCaptured] 烧水印后删掉原图。 */
   fun newCaptureFile(): File {
     photosDir.mkdirs()
-    return File(photosDir, "capture-${STAMP.format(LocalDateTime.now())}.jpg")
+    return File(photosDir, "capture-${TimeFormats.FILE_STAMP.format(LocalDateTime.now())}.jpg")
   }
 
   fun onCaptured(raw: File) {
@@ -131,7 +131,7 @@ class CameraViewModel(
     _state.update { it.copy(processing = true) }
     viewModelScope.launch {
       val content = settings.content(_state.value.point, today())
-      val target = File(photosDir, "现场拍照-${STAMP.format(LocalDateTime.now())}.jpg")
+      val target = File(photosDir, "现场拍照-${TimeFormats.FILE_STAMP.format(LocalDateTime.now())}.jpg")
       val ok =
         withContext(Dispatchers.IO) {
           WatermarkPainter.paint(raw, target, content, settings)
@@ -236,7 +236,6 @@ class CameraViewModel(
 
   companion object {
     private const val TAG = "Camera"
-    private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 
     fun from(context: Context): CameraViewModel {
       val app = context.applicationContext

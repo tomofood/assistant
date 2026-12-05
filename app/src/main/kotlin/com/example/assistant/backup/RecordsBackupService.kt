@@ -1,5 +1,6 @@
 package com.example.assistant.backup
 
+import com.example.assistant.common.TimeFormats
 import com.example.assistant.data.records.WorkRecordRepository
 import com.example.assistant.data.settings.RecordSettings
 import com.example.assistant.data.settings.RecordSettingsStore
@@ -127,7 +128,7 @@ class RecordsBackupService(
       val client = clientFactory(settings)
       val records = repository.getAll()
       val now = clock()
-      val stamp = LocalDateTime.ofInstant(now, zoneId).format(STAMP_FORMAT)
+      val stamp = LocalDateTime.ofInstant(now, zoneId).format(TimeFormats.FILE_STAMP)
       val updatedAt = DateTimeFormatter.ISO_INSTANT.format(now)
 
       val latestKey = objectKey(settings, LATEST_NAME)
@@ -263,7 +264,6 @@ class RecordsBackupService(
     const val MANIFEST_NAME = "records-manifest.json"
     const val MAX_BACKUPS = 20
     private const val CONTENT_TYPE = "application/json; charset=utf-8"
-    private val STAMP_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
     private val JSON = Json {
       ignoreUnknownKeys = true
       encodeDefaults = true

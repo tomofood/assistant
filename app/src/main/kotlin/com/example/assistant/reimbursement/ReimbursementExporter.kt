@@ -1,11 +1,11 @@
 package com.example.assistant.reimbursement
 
+import com.example.assistant.common.TimeFormats
 import com.example.assistant.export.XlsxCell
 import com.example.assistant.export.XlsxWriter
 import java.io.File
 import java.math.BigDecimal
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /** 导出接口；测试用假实现捕获记录顺序。 */
 fun interface ReimbursementExportSink {
@@ -46,7 +46,7 @@ class ReimbursementExporter(
 
   private fun uniqueFile(time: LocalDateTime): File {
     exportsDir.mkdirs()
-    val stamp = time.format(FILE_STAMP)
+    val stamp = time.format(TimeFormats.FILE_STAMP)
     var candidate = File(exportsDir, "报销统计-$stamp.xlsx")
     var suffix = 1
     while (candidate.exists()) {
@@ -62,6 +62,5 @@ class ReimbursementExporter(
 
     const val SHEET_NAME = "报销统计"
 
-    private val FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
   }
 }

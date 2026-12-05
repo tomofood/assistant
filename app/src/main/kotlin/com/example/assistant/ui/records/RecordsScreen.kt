@@ -77,6 +77,9 @@ import com.example.assistant.ui.components.TableColumn
 import com.example.assistant.ui.components.TableDataRow
 import com.example.assistant.ui.components.TableHeader
 import com.example.assistant.ui.components.TotalBar
+import com.example.assistant.ui.format.dateLabel
+import com.example.assistant.ui.format.moneyLabel
+import com.example.assistant.ui.format.totalLine
 import com.example.assistant.ui.theme.Dimens
 import com.example.assistant.records.ExportTemplate
 import com.example.assistant.records.LocationSuggestion
@@ -346,7 +349,7 @@ fun RecordsScreen(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            totalLine(state.totals.count, state.totals.feeCents),
+            totalLine(state.totals.count, state.totals.feeCents, "条"),
             style = MaterialTheme.typography.titleSmall,
           )
           if (state.filterActive) {

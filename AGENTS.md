@@ -94,7 +94,7 @@
 ## 常用命令
 
 ```bash
-./gradlew testDebugUnitTest              # 全量：56 个测试类 / 361 @Test / 3 @Ignore
+./gradlew testDebugUnitTest              # 全量：54 个测试类 / 356 @Test
 ./gradlew testDebugUnitTest --tests "com.example.assistant.invoice.InvoiceGrouperTest"
 ./gradlew lintDebug
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
