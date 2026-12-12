@@ -1,6 +1,7 @@
 package com.example.assistant.ui.invoice
 
 import com.example.assistant.invoice.InvoicePreview
+import com.example.assistant.invoice.MissingAttachmentMail
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -12,8 +13,12 @@ internal object InvoiceSessionStore {
   val scanned = MutableStateFlow<List<InvoicePreview>>(emptyList())
   val selectedIds = MutableStateFlow<Set<String>>(emptySet())
 
+  /** 「像发票邮件却没有附件」的提示；只给首页提示条用，不产票。 */
+  val missingAttachmentMails = MutableStateFlow<List<MissingAttachmentMail>>(emptyList())
+
   fun clear() {
     scanned.value = emptyList()
     selectedIds.value = emptySet()
+    missingAttachmentMails.value = emptyList()
   }
 }

@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.assistant.data.settings.InvoiceScanSettings
 import com.example.assistant.invoice.InvoicePreview
 import com.example.assistant.invoice.InvoiceScanRange
+import com.example.assistant.invoice.MissingAttachmentMail
 import com.example.assistant.ui.components.AppConfirmDialog
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.invoice.InvoiceEditDialog
@@ -61,6 +62,7 @@ fun MainScreen(
   val message by viewModel.message.collectAsStateWithLifecycle()
   val unrecognizedLog by viewModel.unrecognizedLog.collectAsStateWithLifecycle()
   val logPrompt by viewModel.logPrompt.collectAsStateWithLifecycle()
+  val missingAttachmentMails by viewModel.missingAttachmentMails.collectAsStateWithLifecycle()
 
   // 从设置页回到首页时重新读一次扫描默认值。
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshScanDefaults() }
@@ -92,6 +94,7 @@ fun MainScreen(
     logPrompt = logPrompt,
     onLogPromptShown = viewModel::consumeLogPrompt,
     onOpenLog = viewModel::openUnrecognizedLog,
+    missingAttachmentMails = missingAttachmentMails,
   )
 
   (state as? ReviewUiState.Editing)?.let { editing ->
@@ -132,6 +135,8 @@ internal fun InvoiceHomeScreen(
   logPrompt: UnrecognizedLogPrompt? = null,
   onLogPromptShown: () -> Unit = {},
   onOpenLog: () -> Unit = {},
+  /** 「像发票邮件却没有附件」的提示；空列表不显示。 */
+  missingAttachmentMails: List<MissingAttachmentMail> = emptyList(),
 ) {
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(message) {
@@ -179,6 +184,10 @@ internal fun InvoiceHomeScreen(
       item { InvoiceFilterCard(settings = settings, onAdjust = onAdjust) }
       item { Spacer(Modifier.height(Dimens.xs)) }
       item { ScanCard(state = state, onScan = onScan, onCancelScan = onCancelScan, onCancelPack = onCancelPack) }
+      if (missingAttachmentMails.isNotEmpty()) {
+        item { Spacer(Modifier.height(Dimens.xs)) }
+        item { MissingAttachmentBanner(missingAttachmentMails) }
+      }
       if (logAvailable) {
         item {
           Row(verticalAlignment = Alignment.CenterVertically) {

@@ -18,7 +18,7 @@ internal object ScriptedPipeline {
     scanner.beginRun()
     val cancellation = ReadCancellation()
     val uids = scanner.fetchRecentMessages(limit = limit, range = range, cancellation = cancellation)
-    val previews = scanner.uidFetchMessages(uids, cancellation)
+    val previews = scanner.uidFetchMessages(uids, cancellation).previews
     val downloaded = scanner.downloadAttachments(previews, cancellation)
     val group = scanner.groupAttachments(downloaded)
     val invoices = scanner.parsePdf(scanner.parseMetadata(group.invoices))

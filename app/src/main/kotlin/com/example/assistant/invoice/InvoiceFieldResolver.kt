@@ -83,9 +83,10 @@ class InvoiceFieldResolver(
     var numberFromText = 0
     var numberEmbedded = 0
     var numberNull = 0
+    var dropped = 0
 
     val result =
-      previews.map { preview ->
+      previews.mapNotNull { preview ->
         val file = File(File(invoicesDir, preview.stableId), preview.fileName)
         val pdf =
           runCatching { if (file.isFile) pdfTextExtractor.extract(file) else null }.getOrNull()
@@ -121,7 +122,20 @@ class InvoiceFieldResolver(
             } else {
               null
             }
-          return@map if (fallbackProject != null) base.copy(project = fallbackProject) else base
+          return@mapNotNull if (fallbackProject != null) base.copy(project = fallbackProject)
+          else base
+        }
+
+        // 完全依赖 PDF 文本的票（类型 1，或 OFD 读不出字段的纯视觉 OFD）先判一次
+        // “像不像发票”：工行「历史明细」这类 PDF 也走类型 1，不能让它变成一张假票。
+        if ((isType1 || !digitalInvoice) && !InvoiceDocumentText.shouldKeep(text)) {
+          dropped++
+          Log.w(
+            TAG,
+            "pdf 不像发票，已忽略 stableId=${preview.stableId} type=${preview.sourceType} " +
+              "file=${preview.fileName} chars=${text.length}",
+          )
+          return@mapNotNull null
         }
 
         val summary = summaryParser.parse(text, pdf.variants)
@@ -196,7 +210,7 @@ class InvoiceFieldResolver(
 
     Log.i(
       TAG,
-      "pdf done total=${result.size} type1=$type1 amountCmap=$cmapUpper " +
+      "pdf done total=${result.size} dropped=$dropped type1=$type1 amountCmap=$cmapUpper " +
         "amountUpper=$upper amountDigits=$digits " +
         "amountFallback=$fallback amountEmbedded=$embeddedAmount amountNull=$unresolved " +
         "numberFileName=$numberFromName numberPdfText=$numberFromText " +

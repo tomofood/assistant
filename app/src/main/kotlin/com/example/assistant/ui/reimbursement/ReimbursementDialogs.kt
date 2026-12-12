@@ -181,7 +181,7 @@ internal fun BackupDialog(
   CloudBackupDialog(
     configured = state.backupConfigured,
     countLine = "本地共 ${state.records.size} 条报销记录。",
-    unconfiguredText = "未配置 OSS。请先在「工作记录」模块填写 Endpoint / Bucket / ID / Secret。",
+    unconfiguredText = "未配置 OSS。请先在「设置」页填写 Endpoint / Bucket / ID / Secret。",
     busy = state.backupBusy,
     message = state.backupMessage,
     onBackup = onBackup,

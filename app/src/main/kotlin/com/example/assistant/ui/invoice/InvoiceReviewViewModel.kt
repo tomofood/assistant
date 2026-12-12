@@ -22,6 +22,7 @@ import com.example.assistant.invoice.InvoiceField
 import com.example.assistant.invoice.InvoicePreview
 import com.example.assistant.invoice.InvoiceSaveOutcome
 import com.example.assistant.invoice.InvoiceScanRange
+import com.example.assistant.invoice.MissingAttachmentMail
 import com.example.assistant.invoice.UnrecognizedFieldLog
 import com.example.assistant.invoice.missingFields
 import com.example.assistant.mail.ArchiveRetention
@@ -109,6 +110,10 @@ class InvoiceReviewViewModel(
   /** 最近一次扫描保留的发票；放在进程级会话里，Activity 重建不丢。 */
   private val _scanned = InvoiceSessionStore.scanned
   val scanned: StateFlow<List<InvoicePreview>> = _scanned.asStateFlow()
+
+  /** 「像发票邮件却没有附件」的提示（诺诺网这类只发下载链接）；重扫/清理时清空。 */
+  val missingAttachmentMails: StateFlow<List<MissingAttachmentMail>> =
+    InvoiceSessionStore.missingAttachmentMails
 
   /** 勾选的 stableId；空集合表示“全部”，打包与统计都按这个口径。 */
   private val _selectedIds = InvoiceSessionStore.selectedIds
@@ -208,7 +213,8 @@ class InvoiceReviewViewModel(
             )
 
           stage("读取邮件…")
-          val previews = scanner.uidFetchMessages(uids, cancellation)
+          val attachmentScan = scanner.uidFetchMessages(uids, cancellation)
+          val previews = attachmentScan.previews
 
           stage("下载附件…", 0, previews.size)
           val downloaded =
@@ -226,6 +232,7 @@ class InvoiceReviewViewModel(
           val invoices = scanner.parsePdf(withMetadata)
           _scanned.value = invoices
           _selectedIds.value = emptySet()
+          InvoiceSessionStore.missingAttachmentMails.value = attachmentScan.missingAttachmentMails
           unrecognizedAtScan =
             invoices
               .mapNotNull { invoice ->

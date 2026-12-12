@@ -2,6 +2,7 @@ package com.example.assistant.ui.reimbursement
 
 import com.example.assistant.backup.BackupOutcome
 import com.example.assistant.backup.ReimbursementBackup
+import com.example.assistant.backup.ReimbursementManifest
 import com.example.assistant.backup.RestoreOutcome
 import com.example.assistant.data.reimbursement.ReimbursementCategoryStore
 import com.example.assistant.data.reimbursement.ReimbursementDao
@@ -149,13 +150,14 @@ class ReimbursementViewModelTest {
     store: ReimbursementFilterStore,
     exporter: ReimbursementExportSink = FakeExporter(),
     shareCoordinator: ShareCoordinator? = null,
+    backup: ReimbursementBackup = FakeBackup(),
   ) =
     ReimbursementViewModel(
       repository = repository(),
       filterStore = store,
       categoryStore = FakeCategoryStore(),
       exporter = exporter,
-      backup = FakeBackup(),
+      backup = backup,
       shareCoordinator = shareCoordinator,
       today = { LocalDate.of(2026, 8, 1) },
       ioDispatcher = dispatcher,
@@ -380,7 +382,7 @@ class ReimbursementViewModelTest {
   }
 
   @Test
-  fun `未配置 OSS 时提示去统计模块填`() = runTest(dispatcher) {
+  fun `未配置 OSS 时提示去设置页填`() = runTest(dispatcher) {
     val vm = viewModel(FakeStore())
     advanceUntilIdle()
 
@@ -390,10 +392,30 @@ class ReimbursementViewModelTest {
 
     vm.backupNow()
     advanceUntilIdle()
-    assertEquals(
-      "未配置 OSS，请先在工作记录模块填写 Endpoint / Bucket / ID / Secret。",
-      vm.state.value.backupMessage,
-    )
+    assertEquals("OSS 未配置，请先在设置页填写", vm.state.value.backupMessage)
+  }
+
+  @Test
+  fun `备份成功提示与工作记录一致`() = runTest(dispatcher) {
+    val backup =
+      FakeBackup().apply {
+        configured = true
+        backupOutcome =
+          BackupOutcome.Success(
+            keys = listOf("reimbursements.json", "backups/reimbursements-1.json", "manifest.json"),
+            count = 3,
+            manifest = ReimbursementManifest(),
+          )
+      }
+    val vm = viewModel(FakeStore(), backup = backup)
+    advanceUntilIdle()
+
+    vm.refreshBackupStatus()
+    advanceUntilIdle()
+    vm.backupNow()
+    advanceUntilIdle()
+
+    assertEquals("已备份 3 条到云端", vm.state.value.backupMessage)
   }
 
   @Test

@@ -8,8 +8,10 @@ import com.example.assistant.invoice.FileNameSanitizer
 import com.example.assistant.invoice.InvoiceFieldResolver
 import com.example.assistant.invoice.InvoiceGroupResult
 import com.example.assistant.invoice.InvoiceGrouper
+import com.example.assistant.invoice.InvoiceMailHint
 import com.example.assistant.invoice.InvoiceMetadataReader
 import com.example.assistant.invoice.InvoicePreview
+import com.example.assistant.invoice.MissingAttachmentMail
 import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.invoice.PdfTextExtractor
 import com.example.assistant.invoice.sha256Prefix16
@@ -212,22 +214,29 @@ class InvoiceScanner internal constructor(
   suspend fun uidFetchMessages(
     uids: List<Long>,
     cancellation: ReadCancellation = ReadCancellation(),
-  ): List<InvoicePreview> =
+  ): AttachmentScan =
     withContext(Dispatchers.IO) {
       val targets = uids.filter { it > 0L }.distinct()
-      if (targets.isEmpty()) return@withContext emptyList()
+      if (targets.isEmpty()) return@withContext AttachmentScan(emptyList())
       val account = credentials() ?: throw IllegalStateException("IMAP 凭据未配置")
 
       val session = ImapSession(account, cancellation, retryPolicy)
       val cancelRegistration = cancellation.onCancel { session.close() }
       try {
         val attachments = mutableListOf<InvoicePreview>()
+        val missingAttachmentMails = mutableListOf<MissingAttachmentMail>()
         targets.forEach { uid ->
           cancellation.throwIfCancelled()
-          attachments += fetchAttachmentsForUid(session, uid, cancellation)
+          val scan = fetchAttachmentsForUid(session, uid, cancellation)
+          attachments += scan.previews
+          scan.missing?.let { missingAttachmentMails += it }
         }
-        Log.i(TAG, "phase2 requested=${targets.size} attachments=${attachments.size}")
-        attachments
+        Log.i(
+          TAG,
+          "phase2 requested=${targets.size} attachments=${attachments.size} " +
+            "missingAttachmentMails=${missingAttachmentMails.size}",
+        )
+        AttachmentScan(attachments, missingAttachmentMails)
       } finally {
         cancelRegistration.close()
         session.close()
@@ -239,7 +248,7 @@ class InvoiceScanner internal constructor(
     session: ImapSession,
     uid: Long,
     cancellation: ReadCancellation,
-  ): List<InvoicePreview> {
+  ): UidScan {
     try {
       return fetchAttachmentsOnce(session, uid, cancellation)
     } catch (cancelled: CancellationException) {
@@ -250,7 +259,7 @@ class InvoiceScanner internal constructor(
       session.close()
       return try {
         val found = fetchAttachmentsOnce(session, uid, cancellation)
-        Log.i(TAG, "phase2 uid=$uid 重试成功 attachments=${found.size}")
+        Log.i(TAG, "phase2 uid=$uid 重试成功 attachments=${found.previews.size}")
         found
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -260,7 +269,7 @@ class InvoiceScanner internal constructor(
           TAG,
           "phase2 uid=$uid 重试仍失败，跳过：${error.javaClass.simpleName}: ${error.message}",
         )
-        emptyList<InvoicePreview>()
+        UidScan(emptyList(), null)
       }
     } catch (error: Exception) {
       if (cancellation.isCancelled) throw ReadCancelledException()
@@ -268,7 +277,7 @@ class InvoiceScanner internal constructor(
         TAG,
         "phase2 uid=$uid 附件枚举失败，跳过：${error.javaClass.simpleName}: ${error.message}",
       )
-      return emptyList()
+      return UidScan(emptyList(), null)
     }
   }
 
@@ -277,14 +286,14 @@ class InvoiceScanner internal constructor(
     session: ImapSession,
     uid: Long,
     cancellation: ReadCancellation,
-  ): List<InvoicePreview> {
+  ): UidScan {
     cancellation.throwIfCancelled()
     val folder = session.ensureInboxSelected()
     val message =
       folder.getMessagesByUID(longArrayOf(uid)).filterNotNull().firstOrNull()
         ?: run {
           Log.w(TAG, "phase2 找不到 uid=$uid")
-          return emptyList()
+          return UidScan(emptyList(), null)
         }
     val messageProfile =
       FetchProfile().apply {
@@ -296,11 +305,75 @@ class InvoiceScanner internal constructor(
     val found = collectAttachments(message, uid)
     if (found.isNotEmpty()) {
       Log.i(TAG, "phase2 uid=$uid attachments=${found.size} files=${found.map { it.fileName }}")
-    } else {
-      Log.i(TAG, "phase2 uid=$uid attachments=0（结构里没有目标附件）")
+      return UidScan(found, null)
     }
-    return found
+    Log.i(TAG, "phase2 uid=$uid attachments=0（结构里没有目标附件）")
+    return UidScan(emptyList(), missingAttachmentHint(message, uid))
   }
+
+  /** 一枚目标附件都没有时的「发票邮件缺附件」判定：标题不命中就不读正文，成本可控。 */
+  private fun missingAttachmentHint(message: Message, uid: Long): MissingAttachmentMail? {
+    val subject = runCatching { message.subject }.getOrNull()
+    if (!InvoiceMailHint.subjectLooksLikeInvoice(subject)) return null
+    val body = runCatching { extractBodyText(message) }.getOrNull()
+    if (!InvoiceMailHint.isInvoiceMailWithoutAttachment(subject, body)) return null
+    val date =
+      runCatching { message.sentDate ?: message.receivedDate }
+        .getOrNull()
+        ?.let { Instant.ofEpochMilli(it.time).atZone(ZoneId.systemDefault()).toLocalDate() }
+    Log.w(TAG, "uid=$uid 发票邮件没有附件，已记提示：${subject.orEmpty().trim()}")
+    return MissingAttachmentMail(uid = uid, subject = subject.orEmpty().trim(), date = date)
+  }
+
+  /**
+   * 取正文纯文本：text/plain 原样、text/html 去标签；最多 [MAX_BODY_TEXT] 字符。
+   *
+   * 只给「无附件发票邮件」提示用，不参与任何字段解析；读不出就返回空串。
+   */
+  private fun extractBodyText(part: Part): String {
+    val builder = StringBuilder()
+
+    fun walk(current: Part, depth: Int) {
+      if (builder.length >= MAX_BODY_TEXT || depth > MAX_PART_DEPTH) return
+      val content =
+        try {
+          current.content
+        } catch (closed: FolderClosedException) {
+          throw closed
+        } catch (error: Exception) {
+          null
+        }
+      when (content) {
+        is Multipart -> {
+          for (index in 0 until content.count) {
+            if (builder.length >= MAX_BODY_TEXT) break
+            runCatching { content.getBodyPart(index) }.getOrNull()?.let { walk(it, depth + 1) }
+          }
+        }
+        is Part -> walk(content, depth + 1)
+        is String -> {
+          val type = runCatching { current.contentType }.getOrNull()?.lowercase().orEmpty()
+          val text = if ("text/html" in type) stripHtml(content) else content
+          if (text.isBlank()) return
+          if (builder.isNotEmpty()) builder.append('\n')
+          builder.append(text.take(MAX_BODY_TEXT - builder.length))
+        }
+      }
+    }
+
+    runCatching { walk(part, 0) }
+    return builder.toString()
+  }
+
+  /** 极简去标签：只用于关键词命中判断，不追求还原排版。 */
+  private fun stripHtml(html: String): String =
+    html
+      .replace(HTML_TAG, " ")
+      .replace("&nbsp;", " ")
+      .replace("&amp;", "&")
+      .replace("&lt;", "<")
+      .replace("&gt;", ">")
+      .replace("&quot;", "\"")
 
   /**
    * 下载第二阶段命中的附件。
@@ -897,6 +970,13 @@ class InvoiceScanner internal constructor(
 
     private val INVOICE_EXTENSIONS = setOf("pdf", "zip", "ofd", "xml")
 
+    /** 缺附件提示只读正文前 200KB：够命中「发票号码」即可，不把大邮件读满。 */
+    private const val MAX_BODY_TEXT = 200_000
+
+    private const val MAX_PART_DEPTH = 6
+
+    private val HTML_TAG = Regex("<[^>]+>")
+
     /**
      * 冷启动兜底：清掉上一进程留下的 `archives/`。
      *
@@ -919,6 +999,12 @@ class InvoiceScanner internal constructor(
     }
   }
 }
+
+/** 单个 UID 的第二阶段结果：候选附件 + 可选的「发票邮件缺附件」提示。 */
+private data class UidScan(
+  val previews: List<InvoicePreview>,
+  val missing: MissingAttachmentMail?,
+)
 
 private class AttachmentTooLargeException : Exception("附件超过 40MB")
 

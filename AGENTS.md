@@ -38,6 +38,8 @@
 - **OFD/XML 优先、PDF 只补 null**：号码（文件名 → PDF 唯一 20 位）、金额（大写为主 + 数字印证）、日期（开票日期）、销售方（PDF 名称）。类型 1 与纯视觉 OFD 的五字段全走 PDF，取不到留 null，不猜。
 - 12306 仅 PDF：`/EmbeddedFiles` 里的 `rai_issuer_*.xml` 交同一 `InvoiceMetadataReader.readEmbeddedXml`；优先级 OFD/XML → 内嵌 XML → PDF 文本，内嵌 XML 只补 null；只认 `rai_issuer_*.xml`，多个候选不猜，XML 不可读回落 PDF 文本。
 - 数电票只看 `InvoiceFallback.isDigitalInvoice`：`parsedFrom != null`、销售方非 12306、OFD/XML 真的给出号码或价税合计。**纯视觉 OFD**（只有 `OFD.xml` + `Content.xml` + 图片）读出全 null，必须按类型 1 走 PDF，否则五字段全空且项目误套餐饮兜底（2026-11-29 滴滴样本）。
+- **非发票 PDF 拦截**：完全依赖 PDF 文本的票（类型 1、纯视觉 OFD）先过 `InvoiceDocumentText.shouldKeep`——文本非空且不含「发票 / 行程单 / 客票 / 报销单」即判为非发票，不进列表、不打包、不导统计，只写 warning；文本为空（纯图片 PDF）一律保留，判不了不猜。2026-12-09 工行「个人账户历史明细」样本靠这条拦住（它还会从文件名抠出 20 位申请单号冒充发票号码）。
+- **无附件发票邮件提示**：第二阶段一枚目标附件都没有、标题含「发票 / 客票 / 行程单 / 报销」、正文（≤200KB，去标签）含「发票号码 / 数电号码 / 价税合计 / 开票日期」→ 记一条提示（uid / 标题 / 日期），首页提示条展示；**不产票、不抓链接、不登录第三方平台**。诺诺网样本（2026-12-11，正文只有下载链接）。
 - `project` 三层：PDF 明细栏 `*分类*品名` 优先（可跨**一个**空行续行，连续两空行结束；分类段须含汉字，密码区密文不算）→ 数电票固定 `*生产生活服务*餐饮费` → 非数电票命中 `CateringKeywords`（餐饮/餐费/食品/外卖/配送）同值，否则 null。`CateringKeywords` 是唯一词表，`ReimbursementCategory.DINING_KEYWORDS` 直接引用；同名不算重复。
 - `invoiceNumber`：OFD/XML 有就用；否则 `InvoiceNumberParser`：文件名 20 位 → 文件名 12+8 → PDF 唯一 20 位 → PDF 旧版 12+8 → null。多个不同 20 位不猜；数电票只认**连续** 20 位（空格/NUL 不拼）；旧版 12 与 8 之间只允许 `_`/`-`/空白，唯一才采信。
 - 金额裁决：判据「一个大写 + 该金额能在全文数字里找到」，数字池 `\d+\.\d{2}` ∪ 带 `¥` 的数字。

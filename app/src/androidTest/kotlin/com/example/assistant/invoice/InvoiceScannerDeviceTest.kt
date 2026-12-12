@@ -81,7 +81,7 @@ class InvoiceScannerDeviceTest {
   ): Pipeline {
     val cancellation = ReadCancellation()
     val uids = scanner.fetchRecentMessages(limit = limit, range = range, cancellation = cancellation)
-    val previews = scanner.uidFetchMessages(uids, cancellation)
+    val previews = scanner.uidFetchMessages(uids, cancellation).previews
     val downloaded = scanner.downloadAttachments(previews, cancellation)
     val group = scanner.groupAttachments(downloaded)
     val metadata = scanner.parseMetadata(group.invoices)

@@ -345,10 +345,8 @@ class ReimbursementViewModel(
             if (outcome is BackupOutcome.Unconfigured) false else state.backupConfigured,
           backupMessage =
             when (outcome) {
-              BackupOutcome.Unconfigured ->
-                "未配置 OSS，请先在工作记录模块填写 Endpoint / Bucket / ID / Secret。"
-              is BackupOutcome.Success ->
-                "已备份 ${outcome.count} 条：${outcome.keys.joinToString("、")}"
+              BackupOutcome.Unconfigured -> "OSS 未配置，请先在设置页填写"
+              is BackupOutcome.Success -> "已备份 ${outcome.count} 条到云端"
               is BackupOutcome.Failed -> "备份失败：${outcome.message}"
             },
         )
@@ -374,7 +372,7 @@ class ReimbursementViewModel(
             records = records,
             selectedKeys = emptySet(),
             categoryOptions = categoryOptions(records, it.customCategories),
-            backupMessage = "已恢复 ${outcome.count} 条",
+            backupMessage = "已从云端恢复 ${outcome.count} 条",
           )
         }
         recompute()
@@ -391,7 +389,7 @@ class ReimbursementViewModel(
                 "未配置 OSS，请先在工作记录模块填写 Endpoint / Bucket / ID / Secret。"
               RestoreOutcome.Empty -> "云端还没有 reimbursements.json，先备份一次。"
               is RestoreOutcome.Failed -> "恢复失败：${outcome.message}"
-              is RestoreOutcome.Success -> "已恢复 ${outcome.count} 条"
+              is RestoreOutcome.Success -> "已从云端恢复 ${outcome.count} 条"
             },
         )
       }
