@@ -16,6 +16,7 @@ import com.example.assistant.invoice.InvoiceScanRange
 import com.example.assistant.invoice.PdfTextExtractor
 import com.example.assistant.invoice.sha256Prefix16
 import com.example.assistant.security.createImapCredentialStore
+import jakarta.mail.internet.InternetAddress
 import com.example.assistant.security.maskEmail
 import jakarta.mail.AuthenticationFailedException
 import jakarta.mail.FetchProfile
@@ -62,8 +63,10 @@ class InvoiceScanner internal constructor(
   private val today: () -> LocalDate = { LocalDate.now() },
   private val retryPolicy: RetryPolicy = RetryPolicy(),
   context: Context? = null,
+  private val nuonuoFetcher: NuonuoInvoiceFetcher = NuonuoInvoiceFetcher(),
 ) {
   private val workspace = DownloadWorkspace(filesDir)
+  private val nuonuoPending = java.util.concurrent.ConcurrentHashMap<String, NuonuoPendingFile>()
   private val grouper = InvoiceGrouper(workspace.invoicesDir, workspace.extractedDir)
   /** 五字段解析；PDFBox 的 CMap 资源要先 `init`，所以必须带 Context。 */
   private val fieldResolver =
@@ -80,6 +83,7 @@ class InvoiceScanner internal constructor(
   /** 每次新扫描/新分享批次开始时调用；清空 invoices/extracted/archives。 */
   fun beginRun() {
     workspace.beginRun()
+    nuonuoPending.clear()
     Log.i(TAG, "beginRun cleared invoices/extracted/archives")
   }
 
@@ -308,8 +312,78 @@ class InvoiceScanner internal constructor(
       return UidScan(found, null)
     }
     Log.i(TAG, "phase2 uid=$uid attachments=0（结构里没有目标附件）")
+    val nuonuoPreviews = tryNuonuoPreviews(message, uid, cancellation)
+    if (nuonuoPreviews != null) {
+      Log.i(
+        TAG,
+        "phase2 uid=$uid 诺诺网正文链接已解析 files=${nuonuoPreviews.map { it.fileName }}",
+      )
+      return UidScan(nuonuoPreviews, null)
+    }
     return UidScan(emptyList(), missingAttachmentHint(message, uid))
   }
+
+  /**
+   * 诺诺网通知邮件：正文唯一白名单链接 → 解析 PDF/OFD 下载地址，登记到待下载表。
+   *
+   * 返回 null 表示不适用或解析失败，由调用方继续走缺附件提示；成功返回合成预览，
+   * 真正的下载推迟到 [downloadAttachments]，以保持扫描/下载阶段进度一致。
+   */
+  private fun tryNuonuoPreviews(
+    message: Message,
+    uid: Long,
+    cancellation: ReadCancellation,
+  ): List<InvoicePreview>? {
+    val addresses =
+      runCatching {
+          message.from?.mapNotNull { (it as? InternetAddress)?.address }
+        }
+        .getOrNull()
+        .orEmpty()
+    if (!NuonuoInvoice.isFromNuonuo(addresses)) return null
+    val subject = runCatching { message.subject }.getOrNull()
+    if (!InvoiceMailHint.subjectLooksLikeInvoice(subject)) return null
+    val html = runCatching { extractHtmlBody(message) }.getOrNull().orEmpty()
+    if (html.isBlank()) return null
+    if (!InvoiceMailHint.isInvoiceMailWithoutAttachment(subject, stripHtml(html))) return null
+    val link = NuonuoInvoice.extractSingleDownloadLink(html) ?: return null
+    val links =
+      runCatching { nuonuoFetcher.resolve(link, cancellation) }
+        .getOrElse { error ->
+          if (cancellation.isCancelled) throw ReadCancelledException()
+          Log.w(
+            TAG,
+            "uid=$uid 诺诺网链接解析失败，回落缺附件提示：${error.javaClass.simpleName}: ${error.message}",
+          )
+          return null
+        }
+        ?: run {
+          Log.w(TAG, "uid=$uid 诺诺网链接没有有效 PDF/OFD 下载地址，回落缺附件提示")
+          return null
+        }
+    val mailDate = messageMailDate(message)
+    val mailSubject = subject?.trim()
+    val previews = mutableListOf<InvoicePreview>()
+    links.files.forEach { file ->
+      val index = previews.size
+      val stableId = NuonuoInvoice.stableId(uid, index)
+      nuonuoPending[stableId] =
+        NuonuoPendingFile(
+          uid = uid,
+          attachmentIndex = index,
+          file = file,
+          mailSubject = mailSubject,
+          mailDate = mailDate,
+        )
+      previews += InvoicePreview(stableId = stableId, contentHash = "", fileName = file.fileName)
+    }
+    return previews.takeIf { it.isNotEmpty() }
+  }
+
+  private fun messageMailDate(message: Message): LocalDate? =
+    runCatching { message.sentDate ?: message.receivedDate }
+      .getOrNull()
+      ?.let { Instant.ofEpochMilli(it.time).atZone(ZoneId.systemDefault()).toLocalDate() }
 
   /** 一枚目标附件都没有时的「发票邮件缺附件」判定：标题不命中就不读正文，成本可控。 */
   private fun missingAttachmentHint(message: Message, uid: Long): MissingAttachmentMail? {
@@ -323,6 +397,44 @@ class InvoiceScanner internal constructor(
         ?.let { Instant.ofEpochMilli(it.time).atZone(ZoneId.systemDefault()).toLocalDate() }
     Log.w(TAG, "uid=$uid 发票邮件没有附件，已记提示：${subject.orEmpty().trim()}")
     return MissingAttachmentMail(uid = uid, subject = subject.orEmpty().trim(), date = date)
+  }
+
+  /**
+   * 取 HTML 正文原文（不剥标签），只用于从 href 提取诺诺网下载链接；最多 [MAX_BODY_TEXT] 字符。
+   * 读不出返回空串。
+   */
+  private fun extractHtmlBody(part: Part): String {
+    val builder = StringBuilder()
+
+    fun walk(current: Part, depth: Int) {
+      if (builder.length >= MAX_BODY_TEXT || depth > MAX_PART_DEPTH) return
+      val content =
+        try {
+          current.content
+        } catch (closed: FolderClosedException) {
+          throw closed
+        } catch (error: Exception) {
+          null
+        }
+      when (content) {
+        is Multipart -> {
+          for (index in 0 until content.count) {
+            if (builder.length >= MAX_BODY_TEXT) break
+            runCatching { content.getBodyPart(index) }.getOrNull()?.let { walk(it, depth + 1) }
+          }
+        }
+        is Part -> walk(content, depth + 1)
+        is String -> {
+          val type = runCatching { current.contentType }.getOrNull()?.lowercase().orEmpty()
+          if ("text/html" !in type) return
+          if (builder.isNotEmpty()) builder.append('\n')
+          builder.append(content.take(MAX_BODY_TEXT - builder.length))
+        }
+      }
+    }
+
+    runCatching { walk(part, 0) }
+    return builder.toString()
   }
 
   /**
@@ -400,11 +512,13 @@ class InvoiceScanner internal constructor(
       if (previews.isEmpty()) return@withContext emptyList()
       val account = credentials() ?: throw IllegalStateException("IMAP 凭据未配置")
 
+      val nuonuoPreviews = previews.filter { NuonuoInvoice.isNuonuoStableId(it.stableId) }
+      val imapPreviews = previews.filterNot { NuonuoInvoice.isNuonuoStableId(it.stableId) }
       val session = ImapSession(account, cancellation, retryPolicy)
       val cancelRegistration = cancellation.onCancel { session.close() }
       try {
         val grouped =
-          previews
+          imapPreviews
             .distinctBy { it.stableId }
             .mapNotNull { preview ->
               val uid = parseStableId(preview.stableId)?.first
@@ -420,7 +534,8 @@ class InvoiceScanner internal constructor(
         val batches = grouped.entries.chunked(DOWNLOAD_BATCH_SIZE)
         Log.i(
           TAG,
-          "download start previews=${previews.size} groupedUids=${grouped.size} " +
+          "download start previews=${previews.size} imapPreviews=${imapPreviews.size} " +
+            "nuonuoPreviews=${nuonuoPreviews.size} groupedUids=${grouped.size} " +
             "batches=${batches.size} batchSize=$DOWNLOAD_BATCH_SIZE",
         )
         val startedAt = System.currentTimeMillis()
@@ -432,6 +547,7 @@ class InvoiceScanner internal constructor(
           cancellation.throwIfCancelled()
           downloadBatch(session, batch, result, cancellation, total, onProgress)
         }
+        downloadNuonuoAttachments(nuonuoPreviews, result, cancellation, total, onProgress)
 
         Log.i(
           TAG,
@@ -444,6 +560,67 @@ class InvoiceScanner internal constructor(
         session.close()
       }
     }
+
+  /**
+   * 诺诺网正文链接下载：逐个候选地址落盘并做类型校验，失败只记 warning 并删除半成品。
+   * 下载结果只接受 PDF / OFD，APK/EXE/HTML 等在 [NuonuoInvoiceFetcher.download] 被拒绝。
+   */
+  private fun downloadNuonuoAttachments(
+    previews: List<InvoicePreview>,
+    result: MutableList<DownloadedAttachment>,
+    cancellation: ReadCancellation,
+    total: Int,
+    onProgress: (done: Int, total: Int) -> Unit,
+  ) {
+    previews.distinctBy { it.stableId }.forEach { preview ->
+      cancellation.throwIfCancelled()
+      val pending = nuonuoPending[preview.stableId]
+      if (pending == null) {
+        Log.w(TAG, "诺诺网待下载项缺失，跳过：${preview.stableId}")
+        onProgress(result.size, total)
+        return@forEach
+      }
+      val sanitizedName = FileNameSanitizer.sanitize(pending.file.fileName)
+      val tempDir =
+        File(workspace.downloadsDir, workspace.key(pending.uid, pending.attachmentIndex)).apply {
+          mkdirs()
+        }
+      val tempFile = File(tempDir, "$sanitizedName.part")
+      try {
+        val bytes = nuonuoFetcher.download(pending.file, tempFile, cancellation)
+        val contentHash = tempFile.sha256Prefix16()
+        val downloaded =
+          workspace
+            .completeDownload(
+              uid = pending.uid,
+              attachmentIndex = pending.attachmentIndex,
+              originalFileName = pending.file.fileName,
+              sanitizedFileName = sanitizedName,
+              sourceFile = tempFile,
+              contentHash = contentHash,
+            )
+            .copy(mailSubject = pending.mailSubject, mailDate = pending.mailDate)
+        result += downloaded
+        Log.i(
+          TAG,
+          "nuonuo downloaded uid=${pending.uid} #${pending.attachmentIndex} " +
+            "${pending.file.fileName} bytes=$bytes hash=$contentHash",
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        if (cancellation.isCancelled) throw ReadCancelledException()
+        Log.w(
+          TAG,
+          "nuonuo download 丢弃 uid=${pending.uid} #${pending.attachmentIndex} " +
+            "${pending.file.kind}：${error.javaClass.simpleName}: ${error.message}",
+        )
+      } finally {
+        if (tempFile.exists()) tempFile.delete()
+      }
+      onProgress(result.size, total)
+    }
+  }
 
   /**
    * 一批 UID：一次 FETCH 取全批，再逐个落盘。
@@ -999,6 +1176,15 @@ class InvoiceScanner internal constructor(
     }
   }
 }
+
+/** 诺诺网链接解析后的待下载项：稳定 ID → 实际下载地址与邮件信息。 */
+private data class NuonuoPendingFile(
+  val uid: Long,
+  val attachmentIndex: Int,
+  val file: NuonuoFile,
+  val mailSubject: String?,
+  val mailDate: LocalDate?,
+)
 
 /** 单个 UID 的第二阶段结果：候选附件 + 可选的「发票邮件缺附件」提示。 */
 private data class UidScan(
