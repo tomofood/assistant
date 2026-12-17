@@ -64,9 +64,11 @@ class InvoiceScanner internal constructor(
   private val retryPolicy: RetryPolicy = RetryPolicy(),
   context: Context? = null,
   private val nuonuoFetcher: NuonuoInvoiceFetcher = NuonuoInvoiceFetcher(),
+  private val fiftyOneFetcher: FiftyOneInvoiceFetcher = FiftyOneInvoiceFetcher(),
 ) {
   private val workspace = DownloadWorkspace(filesDir)
   private val nuonuoPending = java.util.concurrent.ConcurrentHashMap<String, NuonuoPendingFile>()
+  private val fiftyOnePending = java.util.concurrent.ConcurrentHashMap<String, FiftyOnePendingFile>()
   private val grouper = InvoiceGrouper(workspace.invoicesDir, workspace.extractedDir)
   /** 五字段解析；PDFBox 的 CMap 资源要先 `init`，所以必须带 Context。 */
   private val fieldResolver =
@@ -84,6 +86,7 @@ class InvoiceScanner internal constructor(
   fun beginRun() {
     workspace.beginRun()
     nuonuoPending.clear()
+    fiftyOnePending.clear()
     Log.i(TAG, "beginRun cleared invoices/extracted/archives")
   }
 
@@ -320,6 +323,14 @@ class InvoiceScanner internal constructor(
       )
       return UidScan(nuonuoPreviews, null)
     }
+    val fiftyOnePreviews = tryFiftyOnePreviews(message, uid)
+    if (fiftyOnePreviews != null) {
+      Log.i(
+        TAG,
+        "phase2 uid=$uid 51发票正文链接已提取 files=${fiftyOnePreviews.map { it.fileName }}",
+      )
+      return UidScan(fiftyOnePreviews, null)
+    }
     return UidScan(emptyList(), missingAttachmentHint(message, uid))
   }
 
@@ -380,6 +391,39 @@ class InvoiceScanner internal constructor(
     return previews.takeIf { it.isNotEmpty() }
   }
 
+  /**
+   * 51发票无附件通知：发件人白名单 + 标题含发票 + 正文唯一 PDF 直链 → 合成预览。
+   *
+   * 链接在下载阶段才真正请求，下载结果必须通过 PDF 魔数校验；
+   * 不适用/多链接返回 null，由调用方回落缺附件提示。
+   */
+  private fun tryFiftyOnePreviews(message: Message, uid: Long): List<InvoicePreview>? {
+    val addresses =
+      runCatching {
+          message.from?.mapNotNull { (it as? InternetAddress)?.address }
+        }
+        .getOrNull()
+        .orEmpty()
+    if (!FiftyOneInvoice.isFromFiftyOne(addresses)) return null
+    val subject = runCatching { message.subject }.getOrNull()
+    if (!InvoiceMailHint.subjectLooksLikeInvoice(subject)) return null
+    val html = runCatching { extractHtmlBody(message) }.getOrNull().orEmpty()
+    if (html.isBlank()) return null
+    val link = FiftyOneInvoice.extractSingleDownloadLink(html) ?: return null
+    val stableId = FiftyOneInvoice.stableId(uid, 0)
+    val fileName = FiftyOneInvoice.fileNameFromSubject(subject, uid)
+    fiftyOnePending[stableId] =
+      FiftyOnePendingFile(
+        uid = uid,
+        attachmentIndex = 0,
+        url = link,
+        fileName = fileName,
+        mailSubject = subject?.trim(),
+        mailDate = messageMailDate(message),
+      )
+    return listOf(InvoicePreview(stableId = stableId, contentHash = "", fileName = fileName))
+  }
+
   private fun messageMailDate(message: Message): LocalDate? =
     runCatching { message.sentDate ?: message.receivedDate }
       .getOrNull()
@@ -389,8 +433,15 @@ class InvoiceScanner internal constructor(
   private fun missingAttachmentHint(message: Message, uid: Long): MissingAttachmentMail? {
     val subject = runCatching { message.subject }.getOrNull()
     if (!InvoiceMailHint.subjectLooksLikeInvoice(subject)) return null
+    val addresses =
+      runCatching {
+          message.from?.mapNotNull { (it as? InternetAddress)?.address }
+        }
+        .getOrNull()
+        .orEmpty()
+    val trustedSender = FiftyOneInvoice.isFromFiftyOne(addresses)
     val body = runCatching { extractBodyText(message) }.getOrNull()
-    if (!InvoiceMailHint.isInvoiceMailWithoutAttachment(subject, body)) return null
+    if (!InvoiceMailHint.isInvoiceMailWithoutAttachment(subject, body, trustedSender)) return null
     val date =
       runCatching { message.sentDate ?: message.receivedDate }
         .getOrNull()
@@ -513,7 +564,11 @@ class InvoiceScanner internal constructor(
       val account = credentials() ?: throw IllegalStateException("IMAP 凭据未配置")
 
       val nuonuoPreviews = previews.filter { NuonuoInvoice.isNuonuoStableId(it.stableId) }
-      val imapPreviews = previews.filterNot { NuonuoInvoice.isNuonuoStableId(it.stableId) }
+      val fiftyOnePreviews = previews.filter { FiftyOneInvoice.isStableId(it.stableId) }
+      val imapPreviews =
+        previews.filterNot {
+          NuonuoInvoice.isNuonuoStableId(it.stableId) || FiftyOneInvoice.isStableId(it.stableId)
+        }
       val session = ImapSession(account, cancellation, retryPolicy)
       val cancelRegistration = cancellation.onCancel { session.close() }
       try {
@@ -535,8 +590,8 @@ class InvoiceScanner internal constructor(
         Log.i(
           TAG,
           "download start previews=${previews.size} imapPreviews=${imapPreviews.size} " +
-            "nuonuoPreviews=${nuonuoPreviews.size} groupedUids=${grouped.size} " +
-            "batches=${batches.size} batchSize=$DOWNLOAD_BATCH_SIZE",
+            "nuonuoPreviews=${nuonuoPreviews.size} fiftyOnePreviews=${fiftyOnePreviews.size} " +
+            "groupedUids=${grouped.size} batches=${batches.size} batchSize=$DOWNLOAD_BATCH_SIZE",
         )
         val startedAt = System.currentTimeMillis()
         val total = previews.size
@@ -548,6 +603,7 @@ class InvoiceScanner internal constructor(
           downloadBatch(session, batch, result, cancellation, total, onProgress)
         }
         downloadNuonuoAttachments(nuonuoPreviews, result, cancellation, total, onProgress)
+        downloadFiftyOneAttachments(fiftyOnePreviews, result, cancellation, total, onProgress)
 
         Log.i(
           TAG,
@@ -614,6 +670,66 @@ class InvoiceScanner internal constructor(
           TAG,
           "nuonuo download 丢弃 uid=${pending.uid} #${pending.attachmentIndex} " +
             "${pending.file.kind}：${error.javaClass.simpleName}: ${error.message}",
+        )
+      } finally {
+        if (tempFile.exists()) tempFile.delete()
+      }
+      onProgress(result.size, total)
+    }
+  }
+
+  /**
+   * 51发票正文链接下载：只接受通过 PDF 魔数校验的结果，失败记 warning 并清理半成品。
+   */
+  private fun downloadFiftyOneAttachments(
+    previews: List<InvoicePreview>,
+    result: MutableList<DownloadedAttachment>,
+    cancellation: ReadCancellation,
+    total: Int,
+    onProgress: (done: Int, total: Int) -> Unit,
+  ) {
+    previews.distinctBy { it.stableId }.forEach { preview ->
+      cancellation.throwIfCancelled()
+      val pending = fiftyOnePending[preview.stableId]
+      if (pending == null) {
+        Log.w(TAG, "51发票待下载项缺失，跳过：${preview.stableId}")
+        onProgress(result.size, total)
+        return@forEach
+      }
+      val sanitizedName = FileNameSanitizer.sanitize(pending.fileName)
+      val tempDir =
+        File(workspace.downloadsDir, workspace.key(pending.uid, pending.attachmentIndex)).apply {
+          mkdirs()
+        }
+      val tempFile = File(tempDir, "$sanitizedName.part")
+      try {
+        val bytes = fiftyOneFetcher.download(pending.url, tempFile, cancellation)
+        val contentHash = tempFile.sha256Prefix16()
+        val downloaded =
+          workspace
+            .completeDownload(
+              uid = pending.uid,
+              attachmentIndex = pending.attachmentIndex,
+              originalFileName = pending.fileName,
+              sanitizedFileName = sanitizedName,
+              sourceFile = tempFile,
+              contentHash = contentHash,
+            )
+            .copy(mailSubject = pending.mailSubject, mailDate = pending.mailDate)
+        result += downloaded
+        Log.i(
+          TAG,
+          "51fapiao downloaded uid=${pending.uid} #${pending.attachmentIndex} " +
+            "${pending.fileName} bytes=$bytes hash=$contentHash",
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        if (cancellation.isCancelled) throw ReadCancelledException()
+        Log.w(
+          TAG,
+          "51fapiao download 丢弃 uid=${pending.uid} #${pending.attachmentIndex} " +
+            "${pending.fileName}：${error.javaClass.simpleName}: ${error.message}",
         )
       } finally {
         if (tempFile.exists()) tempFile.delete()
@@ -1182,6 +1298,16 @@ private data class NuonuoPendingFile(
   val uid: Long,
   val attachmentIndex: Int,
   val file: NuonuoFile,
+  val mailSubject: String?,
+  val mailDate: LocalDate?,
+)
+
+/** 51发票正文直链的待下载项。 */
+private data class FiftyOnePendingFile(
+  val uid: Long,
+  val attachmentIndex: Int,
+  val url: String,
+  val fileName: String,
   val mailSubject: String?,
   val mailDate: LocalDate?,
 )

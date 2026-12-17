@@ -50,6 +50,24 @@ class InvoiceMailHintTest {
   }
 
   @Test
+  fun `51发票白名单发件人无正文关键词时也提示`() {
+    assertTrue(
+      InvoiceMailHint.isInvoiceMailWithoutAttachment(
+        subject = "【电子发票】您收到一张电子发票[购方名称:江西圣坤达科技有限公司 发票号码:13061331]",
+        bodyText = "点击以下网址，下载此发票",
+        recognizedSender = true,
+      )
+    )
+    assertFalse(
+      InvoiceMailHint.isInvoiceMailWithoutAttachment(
+        subject = "每日悦读订阅",
+        bodyText = "点击以下网址，下载此发票",
+        recognizedSender = true,
+      )
+    )
+  }
+
+  @Test
   fun `标题判定覆盖客票行程单报销`() {
     assertTrue(InvoiceMailHint.subjectLooksLikeInvoice("铁路电子客票通知"))
     assertTrue(InvoiceMailHint.subjectLooksLikeInvoice("航空运输电子客票行程单"))

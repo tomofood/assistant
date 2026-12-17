@@ -102,6 +102,8 @@ app/src/debug/         仅 debug：回环地址明文（OSS 头回归）
 
 **无附件发票邮件**：诺诺网只发 HTML 通知 + 下载链接，附件为空（2026-12-11 悦享动车 49 元样本）。第二阶段枚举不到目标附件时，先按白名单（发件人 `msg.nuonuo.com`、标题/正文发票标识、正文 href 唯一且在 `nnfp.jss.com.cn`）自动解析：跟随短链 302 到 `printQrcode` 取 `paramList`，表单 POST `/scan2/getIvcDetailShow.do` 拿到 PDF/OFD 直链（无需登录），下载后按魔数校验，只接受 PDF/OFD，APK/EXE/HTML 丢弃，成功后走既有分组/解析/打包/报销链路。多链接、解析失败或类型不符则回落提示条「另有 N 封发票邮件没有附件，请到邮箱点开链接下载后再扫描」，仍不产票；其他平台不抓链接、不登录第三方。
 
+**51发票**：`dzfp@51fapiao.cloud` 的邮件有两种形态：带 PDF（可能另附仅含 XML 的 ZIP）的走既有附件分组链路；无附件时正文有唯一 51发票白名单直链（`dlj.51fapiao.cn` / `a.51fapiao.cn`），直接 GET 即返回 PDF、无需登录，下载后只认 `%PDF-` 魔数，HTML/APK/EXE 丢弃；多链接或失败回落缺附件提示。
+
 **项目兜底**：OFD/XML 有就用；否则 PDF 明细栏 `*分类*品名`（可跨一个空行续行，连续两空行结束）；数电票取不到用 `*生产生活服务*餐饮费`；非数电票按 `CateringKeywords` 兜底，否则 null。第三层是给类型 1 餐饮票的：这类票没有 OFD/XML，原规则下项目恒为 null；只看销售方/文件名，避免乱猜。`CateringKeywords` 与 `ReimbursementCategory.DINING_KEYWORDS` 共用词表，所以兜底后种类必判「餐饮」；同名不视为重复。
 
 **纯视觉 OFD**（只有 `OFD.xml` + `Content.xml` + 图片，无 `CustomData` / `CustomTag.xml` / `Attachs`）读出来全 null（2026-11-29 滴滴样本）。若仍按数电票处理，PDF 摘要被整段跳过，五字段全空，项目还误标餐饮费。现在按类型 1 走 PDF：五字段从票面取，项目回到 `*运输服务*客运服务费`（种类「交通运输」）。

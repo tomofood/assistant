@@ -17,8 +17,13 @@ object InvoiceMailHint {
     return text.isNotBlank() && SUBJECT_MARKERS.any { it in text }
   }
 
-  fun isInvoiceMailWithoutAttachment(subject: String?, bodyText: String?): Boolean {
+  fun isInvoiceMailWithoutAttachment(
+    subject: String?,
+    bodyText: String?,
+    recognizedSender: Boolean = false,
+  ): Boolean {
     if (!subjectLooksLikeInvoice(subject)) return false
+    if (recognizedSender) return true
     val body = bodyText.orEmpty()
     return BODY_MARKERS.any { it in body }
   }
