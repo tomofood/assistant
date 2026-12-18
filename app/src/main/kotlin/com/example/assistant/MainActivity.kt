@@ -1,5 +1,6 @@
 package com.example.assistant
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,9 +18,19 @@ class MainActivity : ComponentActivity() {
     installSplashScreen()
     super.onCreate(savedInstanceState)
 
+    // 只在首次创建时消费分享 Intent；旋转/重建时同一 Intent 还在，不能重复导入。
+    if (savedInstanceState == null) LocalImportRequests.submit(LocalImportIntentParser.parse(intent))
+
     enableEdgeToEdge()
     setContent {
-      Theme { Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { MainNavigation() } }
+      Theme { Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { MainNavigation(
+) } }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    LocalImportRequests.submit(LocalImportIntentParser.parse(intent))
   }
 }

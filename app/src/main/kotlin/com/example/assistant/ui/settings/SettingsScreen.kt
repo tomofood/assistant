@@ -67,7 +67,7 @@ internal fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel) {
           .padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      SectionTitle("邮箱（IMAP）")
+      SectionTitle("邮箱（QQ 邮箱 · IMAP / SMTP）")
       OutlinedTextField(
         value = state.imapUser,
         onValueChange = viewModel::setImapUser,
@@ -92,6 +92,12 @@ internal fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel) {
         onClick = viewModel::saveImap,
       )
       state.imapMessage?.let { Message(it, isError = state.imapMessageIsError) }
+      Text(
+        "本地发票导入会复用此邮箱和授权码，通过 smtp.qq.com:465 发送到你自己的邮箱；" +
+          "请在 QQ 邮箱设置中同时开启 SMTP 服务。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
 
       HorizontalDivider()
 

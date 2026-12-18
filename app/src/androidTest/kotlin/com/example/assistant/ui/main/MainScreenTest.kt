@@ -33,6 +33,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("最近 7 天").assertIsDisplayed()
     composeTestRule.onNodeWithText("最新 200 封邮件").assertIsDisplayed()
     composeTestRule.onNodeWithText("扫描邮箱").assertIsDisplayed()
+    composeTestRule.onNodeWithText("从微信/手机导入文件").assertIsDisplayed()
     composeTestRule.onNodeWithText("还没有扫描到发票。").assertExists()
     composeTestRule
       .onNodeWithText("点击上面的 扫描邮箱 按钮开始扫描，或在设置里放宽筛选条件")
@@ -131,11 +132,26 @@ class MainScreenTest {
     assertEquals(1, cleared)
   }
 
+  @Test
+  fun localImportButton_invokesCallback() {
+    var imports = 0
+    setContent(
+      state = ReviewUiState.Idle,
+      rows = emptyList(),
+      selected = emptySet(),
+      onImportLocal = { imports++ },
+    )
+
+    composeTestRule.onNodeWithText("从微信/手机导入文件").performClick()
+    assertEquals(1, imports)
+  }
+
   private fun setContent(
     state: ReviewUiState,
     rows: List<InvoicePreview>,
     selected: Set<String>,
     onClear: () -> Unit = {},
+    onImportLocal: () -> Unit = {},
   ) {
     composeTestRule.setContent {
       Theme {
@@ -156,6 +172,7 @@ class MainScreenTest {
           onAdjust = {},
           onOpenSettings = {},
           onClearTemporaryFiles = onClear,
+          onImportLocal = onImportLocal,
         )
       }
     }

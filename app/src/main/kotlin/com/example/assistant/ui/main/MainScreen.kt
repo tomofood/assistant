@@ -1,6 +1,8 @@
 package com.example.assistant.ui.main
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +40,9 @@ import com.example.assistant.ui.components.AppConfirmDialog
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.invoice.InvoiceEditDialog
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
+import com.example.assistant.ui.invoice.LocalImportState
+import com.example.assistant.ui.invoice.LocalInvoiceImportDialog
+import com.example.assistant.ui.invoice.LocalInvoiceImportViewModel
 import com.example.assistant.ui.invoice.ReviewUiState
 import com.example.assistant.ui.invoice.UnrecognizedLogPrompt
 import com.example.assistant.ui.theme.Dimens
@@ -53,6 +58,7 @@ import java.time.LocalDate
 @Composable
 fun MainScreen(
   viewModel: InvoiceReviewViewModel,
+  importViewModel: LocalInvoiceImportViewModel,
   onOpenSettings: () -> Unit,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -63,6 +69,13 @@ fun MainScreen(
   val unrecognizedLog by viewModel.unrecognizedLog.collectAsStateWithLifecycle()
   val logPrompt by viewModel.logPrompt.collectAsStateWithLifecycle()
   val missingAttachmentMails by viewModel.missingAttachmentMails.collectAsStateWithLifecycle()
+  val importState by importViewModel.state.collectAsStateWithLifecycle()
+  val importMessage by importViewModel.message.collectAsStateWithLifecycle()
+  val localImportActive = importState !is LocalImportState.Idle
+  val filePicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      if (!uris.isNullOrEmpty()) importViewModel.start(uris)
+    }
 
   // 从设置页回到首页时重新读一次扫描默认值。
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshScanDefaults() }
@@ -95,6 +108,12 @@ fun MainScreen(
     onLogPromptShown = viewModel::consumeLogPrompt,
     onOpenLog = viewModel::openUnrecognizedLog,
     missingAttachmentMails = missingAttachmentMails,
+    onImportLocal = { filePicker.launch(arrayOf("*/*")) },
+    scanEnabled = !localImportActive,
+    importEnabled = !localImportActive && (state is ReviewUiState.Idle || state is ReviewUiState.Failed),
+    localImportActive = localImportActive,
+    localImportMessage = importMessage,
+    onLocalImportMessageShown = importViewModel::consumeMessage,
   )
 
   (state as? ReviewUiState.Editing)?.let { editing ->
@@ -108,6 +127,18 @@ fun MainScreen(
       onCancelPack = viewModel::cancelPack,
     )
   }
+
+  LocalInvoiceImportDialog(
+    state = importState,
+    onConfirm = importViewModel::confirm,
+    onCancel = importViewModel::cancelConfirm,
+    onDismiss = importViewModel::dismiss,
+    onRetry = importViewModel::retry,
+    onOpenSettings = {
+      importViewModel.dismiss()
+      onOpenSettings()
+    },
+  )
 }
 
 @Composable
@@ -137,12 +168,24 @@ internal fun InvoiceHomeScreen(
   onOpenLog: () -> Unit = {},
   /** 「像发票邮件却没有附件」的提示；空列表不显示。 */
   missingAttachmentMails: List<MissingAttachmentMail> = emptyList(),
+  onImportLocal: () -> Unit = {},
+  scanEnabled: Boolean = true,
+  importEnabled: Boolean = true,
+  localImportActive: Boolean = false,
+  localImportMessage: String? = null,
+  onLocalImportMessageShown: () -> Unit = {},
 ) {
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(message) {
     if (message != null) {
       onMessageShown()
       snackbarHostState.showSnackbar(message)
+    }
+  }
+  LaunchedEffect(localImportMessage) {
+    if (localImportMessage != null) {
+      onLocalImportMessageShown()
+      snackbarHostState.showSnackbar(localImportMessage)
     }
   }
 
@@ -164,13 +207,15 @@ internal fun InvoiceHomeScreen(
   var batchMode by remember { mutableStateOf(selectedIds.isNotEmpty()) }
   var confirmClear by remember { mutableStateOf(false) }
   val listColor = CardDefaults.cardColors().containerColor
-  val clearEnabled = state is ReviewUiState.Idle || state is ReviewUiState.Failed
+  val clearEnabled =
+    (state is ReviewUiState.Idle || state is ReviewUiState.Failed) && !localImportActive
   val canPack =
     scanned.isNotEmpty() &&
       (!batchMode || selectedIds.isNotEmpty()) &&
       state !is ReviewUiState.Scanning &&
       state !is ReviewUiState.Packing &&
-      state !is ReviewUiState.Editing
+      state !is ReviewUiState.Editing &&
+      !localImportActive
 
   AppScaffold(
     title = "发票管理",
@@ -183,7 +228,17 @@ internal fun InvoiceHomeScreen(
     ) {
       item { InvoiceFilterCard(settings = settings, onAdjust = onAdjust) }
       item { Spacer(Modifier.height(Dimens.xs)) }
-      item { ScanCard(state = state, onScan = onScan, onCancelScan = onCancelScan, onCancelPack = onCancelPack) }
+      item {
+        ScanCard(
+          state = state,
+          onScan = onScan,
+          onCancelScan = onCancelScan,
+          onCancelPack = onCancelPack,
+          onImportLocal = onImportLocal,
+          scanEnabled = scanEnabled,
+          importEnabled = importEnabled,
+        )
+      }
       if (missingAttachmentMails.isNotEmpty()) {
         item { Spacer(Modifier.height(Dimens.xs)) }
         item { MissingAttachmentBanner(missingAttachmentMails) }

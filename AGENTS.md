@@ -26,7 +26,7 @@
 
 ## 隐私与密钥
 - 授权码/OSS Secret 只存 DataStore + Tink（AEAD，密钥集由 Android Keystore 包裹；EncryptedSharedPreferences 已废弃，不再新增）。
-- 邮件只连 imap.qq.com:993 隐式 TLS，不用明文。
+- 邮件只连 imap.qq.com:993 隐式 TLS；本地发票自寄只连 smtp.qq.com:465 隐式 TLS，共用同一授权码，不用明文、不换端口、不新增第二套凭据。
 
 ## 修改规则
 - 改金额解析、日期筛选、Excel 导出、OSS 签名、分组规则前，先跑对应测试；分组先改 `InvoiceGrouperTest`（14 例）并跑通；金额裁决（三层 + CMap）不要「优化」，先跑回归样本。
@@ -59,6 +59,15 @@
 - 无「其他组合」分支；ZIP 内无 `.pdf/.ofd/.xml`、损坏/加密 → 记 warning 原样保留，不产票、不猜；条目同名取第一份记 warning。
 - `stableId` / `contentHash` = 分享原件 PDF 的 SHA-256 前 16；同批哈希重复留一份并记 warning。
 
+## 本地发票导入（微信/手机 → 自寄 QQ 邮箱）
+- 入口只有两种：应用内 SAF 多选（`ACTION_OPEN_DOCUMENT`）与系统分享（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`）。**不直接读微信私有目录**、不申请存储权限、不接微信 SDK；不支持图片/OCR，也不保留本地发票列表。
+- 只接 PDF/OFD/XML/ZIP；PDF 必须 `%PDF-`、OFD/ZIP 必须 `PK\x03\x04`；单文件 ≤40MB、本次总量 ≤512MB；文件名先过 `AttachmentFileName.decode` + `FileNameSanitizer.sanitize`。格式不符/超限/空文件记 warning 并跳过，原文件不改。
+- 流式复制到 `cache/local_invoice_import/session-*`，**不复用 `files/invoices`**；预检在独立暂存目录复用 `InvoiceGrouper` + `InvoiceFieldResolver`（含非发票拦截），不写列表、Room 或报销统计。成功、取消、结果页放弃后删 session；部分失败保留供重试；冷启动清整个 `cache/local_invoice_import`。
+- **一张发票一封邮件**：按现有分组结果拆成该张的 PDF + 配对 OFD/XML，作为附件发到凭据邮箱本人；不把多张发票塞进一封邮件（避免邮箱分组跨票错配）；只有 OFD/XML 没有 PDF 的不发送。
+- 复用加密存储里的 QQ 邮箱与授权码；收件人固定为凭据 `user`，不开放任意收件人。`smtp.qq.com:465` 隐式 TLS + `ssl.checkserveridentity=true`；授权码只在加密存储与内存，日志只打 `maskEmail`。QQ 邮箱未开 SMTP 时认证失败给明确提示，不改 IMAP 设置。
+- 发送前确认页必须展示收件邮箱、发票、附件与大小；发送中不可关闭。SMTP `Sent` 只表示服务器已接收，**不直接写本地发票列表**，结果页提示重新扫描 QQ 邮箱，由现有 IMAP 链路统一产票。
+- 结果分三类：连接/构造失败可重试、认证失败不可重试、连上后中断为「结果未知」（提示先扫描邮箱，禁止自动重发）。重试只补发可重试失败项，已成功项与结果未知项不重发。
+
 ## 附件名解码
 - 取名前必须先过 `AttachmentFileName.decode`：折行归一（CRLF + 缩进 → 单空格）→ `MimeUtility.decodeText` → trim；否则 RFC 2047 名会变 `pdf?=` 或空串，整封附件被静默丢弃（曾漏 3 封 4 张）。
 - 扩展名统一 `AttachmentFileName.extension`，不手写 `substringAfterLast('.')`；回归 `AttachmentFileNameTest`。
@@ -67,6 +76,7 @@
 - 运行期目录：`files/invoices/`（附件 + `.downloads` 索引）、`files/extracted/`（ZIP 解压）、`files/archives/`（ZIP 与 `.part`）；清理入口只在发票页（空闲态、二次确认），删三目录并重建，清空列表/勾选/编辑会话，回 `Idle`，提示释放体积；调用链 `DownloadWorkspace` → `InvoiceScanner` → `InvoiceReviewViewModel`（均 `clearTemporaryFiles()`），UI 位置见 README §4.7。
 - **永远不清理**：`files/exports/`（用户导出）、`files/photos/`（拍照成品）、`files/logs/`（未识别日志）、Room 与备份快照。
 - 扫描列表与勾选放 `InvoiceSessionStore`（进程级单例）：Activity 重建/后台返回仍保留，只有进程被杀或主动清理才清空。
+- 本地导入暂存 `cache/local_invoice_import/` 是独立缓存：不归用户手动「清理临时文件」三目录管，按上节在成功/取消/放弃或冷启动清掉。
 
 ## 报销统计导入
 - key 只取 `reimbursementKey()`（`no:` → `hash:` → `fn:`）；同 key **只留第一条**，不合并；号码为空/「未识别」存 null。
@@ -91,7 +101,7 @@
 ## 常用命令
 
 ```bash
-./gradlew testDebugUnitTest              # 全量：55 个测试类 / 361 @Test
+./gradlew testDebugUnitTest              # 全量：62 个测试类 / 405 @Test
 ./gradlew testDebugUnitTest --tests "com.example.assistant.invoice.InvoiceGrouperTest"
 ./gradlew lintDebug
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -111,6 +121,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w -e class <测试类> -e <flag> tru
 - 发票：`assistant.scan`（主链路）/ `assistant.bundle`（补全+列表+ZIP）/ `assistant.scan.cancel` / `assistant.pack.cancel` / `assistant.pack.share`
 - 设置与运维：`assistant.scan.settings` / `assistant.settings`（真实登录 + OSS 探针）/ `assistant.lifecycle`（beginRun/90 秒删/prune）/ `assistant.bench` / `assistant.clear`（删三目录，exports 哨兵保留）
 - 解析：`assistant.pdf` / `assistant.pdf.embedded` / `assistant.regression` / `assistant.catering` / `assistant.dump`
+- 本地导入：`assistant.local`（暂存/预检/分享 Intent）/ `assistant.local.smtp`（真实 SMTP 自寄后走 IMAP 扫描解析）
 - 报销/Room：`assistant.reimbursement` / `assistant.room` / `assistant.room.smoke` / `assistant.list` / `assistant.edit` / `assistant.export`
 - 备份：`assistant.backup` / `assistant.backup.real` / `assistant.records.backup` / `assistant.records.backup.real` / `assistant.oss.headers`
 - 记录/模板：`assistant.records` / `assistant.records.ui` / `assistant.records.import` / `assistant.records.batch` / `assistant.templates` / `assistant.templates.ui` / `assistant.templates.import`
@@ -121,6 +132,7 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w -e class <测试类> -e <flag> tru
 - 入口 `MainActivity` / `Navigation*`：Navigation3，`NavKey` 为 `@Serializable data object`（Main / Settings / ExportTemplates）。
 - `ui/*` 无 DI，`from(context)` 手工装配；`mail/invoice/reimbursement/records/export` 是纯 Kotlin，可 JVM 直测。
 - 发票主链路 `InvoiceReviewViewModel.start()` → `InvoiceScanner`：`fetchRecentMessages` → `uidFetchMessages`（`InvoicePreview`，`stableId` = PDF SHA-256 前 16）→ `downloadAttachments`（每 5 UID 一批 `BODY.PEEK[]`，批内失败逐 UID 重试）→ `groupAttachments` → `parseMetadata` → `parsePdf` → `InvoiceEditSession` → `InvoiceBundler`（`BundlePlan` 命名 + 流式 ZIP）。
+- 本地导入链路 `LocalInvoiceImportViewModel.start(uris)` → `LocalInvoiceStager`（cache 暂存）→ `LocalInvoiceProcessor`（独立目录复用分组/解析）→ 确认 → `QqSmtpMailer`（smtp.qq.com:465，一票一封）→ 提示重扫 QQ 邮箱；`LocalImportRequests` 承接冷/热启动分享 Intent，`LocalInvoiceImportDialog` 负责确认/进度/结果。
 - 契约：`InvoicePreview` 定义字段与 `reimbursementKey()`；`InvoiceFieldPriority` 写明各字段 OFD/XML 与 PDF 优先级。
 
 ## 现场拍照
@@ -137,3 +149,4 @@ MSYS_NO_PATHCONV=1 adb shell am instrument -w -e class <测试类> -e <flag> tru
 - 三十一–三十六：取消报销导入/自定义字段/微信 SDK；自动导入报销；R8 keep Jakarta；餐饮兜底 + 未识别日志。
 - 三十七–四十三：现场拍照 + 水印；12306 内嵌 XML；12+8 号码与密码区过滤；拍照历史；分享返回清预览。
 - 四十四（12-04）：发票临时文件主动清理（三目录，不动 exports/photos/logs）；拍照自定义日期仅进程内有效。
+- 四十五（12-18）：本地发票导入（微信分享/手机文件选择 → 独立暂存与预检 → 一票一封 QQ SMTP 自寄 → 重扫邮箱统一产票）。

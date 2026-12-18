@@ -4,7 +4,7 @@
 
 | 模块 | 干什么 |
 | --- | --- |
-| **发票管理** | QQ 邮箱 IMAP → 带发票附件的邮件 → 下载 PDF/ZIP/OFD → 补全 → 打包 ZIP → 系统分享 |
+| **发票管理** | QQ 邮箱 IMAP 收取发票；微信/手机文件可自寄到 QQ 邮箱后同链路处理 → 补全 → 打包 ZIP → 系统分享 |
 | **报销统计** | 打包成功后自动入台账（日期/项目/金额/种类/备注），筛选、编辑、导出 Excel、OSS 备份 |
 | **工作记录** | 登记日期/企业/地点/类别/事由/费用，筛选排序、合计、Excel 导入导出、模板、OSS 备份 |
 | **现场拍照** | CameraX 拍照并烧入标题/日期/地点/经纬度水印；拍照历史可回看、删除 |
@@ -15,15 +15,17 @@
 
 ## 1. 前置结论
 
-### 1.1 QQ 邮箱 IMAP
+### 1.1 QQ 邮箱 IMAP 与 SMTP
 
 `imap.qq.com:993` 隐式 TLS + `LOGIN`（用户名是完整邮箱）。密码是 **16 位授权码**，不是 QQ 密码；OAuth2 走不通（Mail scope 只对审核合作方开放）。网页版必须先开 IMAP，并把「收取选项」改成「**收取全部的邮件**」——默认只给最近 30 天，更早的邮件协议层根本看不到。连接用 Angus Mail 2.0.5，已在 Android 10 真机验证 SSL 993 登录、`BODY.PEEK` 取头/正文，不依赖 `java.awt`。
 
+同一个邮箱与授权码也用于本地发票自寄：`smtp.qq.com:465` 隐式 TLS 发给自己（需在 QQ 邮箱设置中开启 SMTP），不新增第二套凭据，见 §4.12。
+
 ### 1.2 平台边界
 
-- **只走系统分享面板**（`ACTION_SEND` + FileProvider）：不接微信 OpenSDK、不配 AppID、不判断 25MB；微信由用户在面板里自己选。
+- **分享与选文件都只走系统能力**：分享出去用 `ACTION_SEND` + FileProvider；接收微信/手机文件用 `ACTION_OPEN_DOCUMENT` 多选，或接收系统分享 `ACTION_SEND` / `ACTION_SEND_MULTIPLE`。不接微信 OpenSDK、不配 AppID、不直接读微信私有目录；微信若只提供「用其他应用打开」而不提供系统分享，先保存到手机再用文件选择器导入。
 - Android only：Web 没有原始 TCP socket；加后端代持授权码是另一套安全模型，不做。
-- 只申请 `INTERNET`，无存储/联系人/包可见性权限；分享用 `content://`，不读写外部存储。
+- 只申请 `INTERNET`、`CAMERA` 与定位，无存储/联系人/包可见性权限；分享用 `content://`，接收文件只拿临时读授权并立即复制到应用缓存，不读写外部存储。
 
 ## 2. 工程结构
 
@@ -31,8 +33,8 @@
 
 ```
 app/src/main/kotlin/com/example/assistant/
-  MainActivity / AssistantApplication / Navigation*   入口、冷启动清 archives/、NavKey
-  mail/          IMAP 会话、两阶段扫描、下载、重试、临时文件
+  MainActivity / AssistantApplication / Navigation*   入口、冷启动清 archives/ 与本地导入暂存、NavKey
+  mail/          IMAP 会话、两阶段扫描、下载、重试、临时文件；本地导入暂存与 QQ SMTP 自寄
   invoice/       分组、元数据、PDF 文本、金额/号码裁决、补全、打包（纯 Kotlin）
   reimbursement/ 报销模型、种类关键词、按 key 去重导入、导出
   records/       记录模型、筛选/合计、候选、导入导出与模板
@@ -180,6 +182,14 @@ app/src/debug/         仅 debug：回环地址明文（OSS 头回归）
 - 拍照历史：右上「相册」（预览/分享中隐藏）打开 `CameraGalleryScreen`；只读 `files/photos` 的 jpg/jpeg，排除 `capture-*` 与 0 字节，按文件名倒序；缩略图、全屏、单张分享、单张/批量删除（二次确认后真删）。
 - 权限：`CAMERA` + 定位，进 tab 时申请；拒绝相机显示说明卡，拒绝定位只隐藏经纬度；有权限但拍照时还没坐标 → 提示「定位未完成，水印已省略经纬度」。真机回归 `CameraWatermarkDeviceTest`（`-e assistant.camera true`）：合成图与底图必须有像素差异，设置写入后原样读回。
 
+### 4.12 本地发票导入（微信/手机文件 → QQ 邮箱）
+
+- 入口：发票页「从微信/手机导入文件」用系统文件选择器多选；微信等应用可通过系统分享把文件发给工作助手（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`）。不直接访问微信私有目录，不申请存储权限；不做图片/截图 OCR。
+- 流程：URI 流式复制到 `cache/local_invoice_import/session-*` → 校验扩展名/魔数/大小 → 在独立目录复用 `InvoiceGrouper` 与 `InvoiceFieldResolver` 预检（非发票 PDF 拦截同现有口径）→ 确认页展示收件邮箱、发票、附件与大小 → 每张发票单独一封 SMTP 邮件（附件为该张 PDF 与配对 OFD/XML）→ 结果页提示重新扫描 QQ 邮箱，由现有 IMAP 链路统一产票。**不直接加入当前列表、Room 或报销统计**。
+- 发送：复用设置页保存的 QQ 邮箱和授权码，收件人固定为自己；`smtp.qq.com:465` 隐式 TLS + 证书主机名校验，不提供明文或其他端口。认证失败、连接失败、连上后中断（结果未知）分别处理；结果未知不自动重发，先扫描邮箱确认；重试只补发可重试失败项，已成功项不重发。
+- 限制：只接文档型发票 PDF/OFD/XML/ZIP（只有 OFD/XML 没有 PDF 的不发送）；单文件 ≤40MB、本次总量 ≤512MB；PDF 只认 `%PDF-`，OFD/ZIP 只认 `PK\x03\x04`。微信若只提供「用其他应用打开」（`ACTION_VIEW`）而不提供系统分享，先保存到手机再用文件选择器导入。
+- 清理：成功、取消、结果页完成后删除本次 session；部分失败暂存留到重试/放弃；冷启动清 `cache/local_invoice_import`。不动 `files/exports|photos|logs`、Room、备份以及扫描使用的 `files/invoices|extracted|archives`。
+
 ## 5. 构建、签名与安装
 
 ### 5.1 环境
@@ -218,7 +228,7 @@ keyPassword=<口令>
 
 ## 6. Android 配置
 
-- 清单申 `INTERNET`、`CAMERA` 与定位（拍照 tab）；`<queries>` 只声明 `ACTION_SEND`；`allowBackup="false"`；`windowSoftInputMode="adjustResize"`。
+- 清单申 `INTERNET`、`CAMERA` 与定位（拍照 tab）；`<queries>` 只声明 `ACTION_SEND`；`allowBackup="false"`；`windowSoftInputMode="adjustResize"`。MainActivity 为 `singleTop` 并接收 `ACTION_SEND` / `ACTION_SEND_MULTIPLE`（PDF/ZIP/OFD/XML/octet-stream），冷启动与热启动都只消费一次。
 - FileProvider `${applicationId}.fileprovider`；缺 `file_paths` 映射会报 `Failed to find configured root…`。
 - 主题由 Compose 接管，`enableEdgeToEdge()`，页面自处理 insets；图标五密度 + adaptive icon。
 
@@ -228,6 +238,8 @@ keyPassword=<口令>
 - QQ IMAP 约每 60 秒关 folder；长扫描靠逐段重连兜底，仍可能单封失败（记 warning）。
 - 发票解析是启发式：无大写金额、号码不唯一时留 null，宁可让用户补全，不猜。
 - 分享只表示面板受理，不确认对方收到；微信大小上限由微信决定。
+- 本地导入不直接读微信私有目录；微信只提供 `ACTION_VIEW` 时需先保存到手机再用文件选择器。不做图片 OCR，只有 OFD/XML 没有 PDF 不产票。
+- SMTP `Sent` 只表示 QQ 邮箱服务器已接收，不保证立刻投递到收件箱；需要重新扫描邮箱才能进入发票列表。
 - 报销统计无 Excel 导入（已取消），恢复无回退；工作记录自定义字段已取消。
 - 单机使用：无登录、无云同步；换机靠 OSS 备份或 Excel 导出。
 - R8 下 PDFBox 的 JPEG2000 解码器不打包（`-dontwarn com.gemalto.jp2.**`），含 JPX 图像的 PDF 文本提取会退化。
@@ -235,9 +247,9 @@ keyPassword=<口令>
 ## 8. 安全与隐私
 
 - **密钥**：仓库无口令/授权码/Secret；`key.properties`、`*.keystore` 被忽略；凭据运行时输入，Tink AEAD 加密后存 DataStore。
-- **传输**：IMAP 只连 `imap.qq.com:993`；OSS 走 HTTPS；release 不允许明文。
-- **数据**：全部私有目录；`allowBackup="false"`；卸载即清；分享用临时 `content://`；`archives/` 的 ZIP 90 秒后删除。
-- **第三方**：不接微信 SDK、统计/广告 SDK；除用户自己的 OSS 外不发请求。
+- **传输**：IMAP 只连 `imap.qq.com:993`；本地发票自寄只连 `smtp.qq.com:465` 隐式 TLS（校验主机名）；OSS 走 HTTPS；release 不允许明文。
+- **数据**：全部私有目录；`allowBackup="false"`；卸载即清；分享用临时 `content://`；`archives/` 的 ZIP 90 秒后删除；本地导入暂存放 `cache/local_invoice_import/`，成功/取消/放弃或冷启动删除，不改原文件。
+- **第三方**：不接微信 SDK、统计/广告 SDK；仅 QQ 邮箱（IMAP/SMTP）与用户自己的 OSS 通信。
 
 ## 9. 故障排查
 

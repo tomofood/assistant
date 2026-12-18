@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +32,9 @@ internal fun ScanCard(
   onScan: () -> Unit,
   onCancelScan: () -> Unit,
   onCancelPack: () -> Unit,
+  onImportLocal: () -> Unit = {},
+  scanEnabled: Boolean = true,
+  importEnabled: Boolean = true,
 ) {
   Card(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(Dimens.md), verticalArrangement = Arrangement.spacedBy(Dimens.xs)) {
@@ -84,16 +88,30 @@ internal fun ScanCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
           )
-          Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
+          Button(onClick = onScan, enabled = scanEnabled, modifier = Modifier.fillMaxWidth()) {
             ButtonIcon(Icons.Outlined.Search)
             Text("扫描邮箱")
+          }
+          OutlinedButton(
+            onClick = onImportLocal,
+            enabled = importEnabled,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("从微信/手机导入文件")
           }
         }
 
         else -> {
-          Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
+          Button(onClick = onScan, enabled = scanEnabled, modifier = Modifier.fillMaxWidth()) {
             ButtonIcon(Icons.Outlined.Search)
             Text("扫描邮箱")
+          }
+          OutlinedButton(
+            onClick = onImportLocal,
+            enabled = importEnabled,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("从微信/手机导入文件")
           }
         }
       }

@@ -18,6 +18,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.example.assistant.ExportTemplates
@@ -35,6 +37,8 @@ import com.example.assistant.ui.camera.CameraScreen
 import com.example.assistant.ui.camera.CameraViewModel
 import com.example.assistant.ui.components.AppScaffold
 import com.example.assistant.ui.invoice.InvoiceReviewViewModel
+import com.example.assistant.ui.invoice.LocalImportState
+import com.example.assistant.ui.invoice.LocalInvoiceImportViewModel
 import com.example.assistant.ui.records.RecordsScreen
 import com.example.assistant.ui.records.RecordsViewModel
 import com.example.assistant.ui.reimbursement.ReimbursementScreen
@@ -69,9 +73,16 @@ private fun HomeTab.icon(selected: Boolean): ImageVector =
 fun HomeScaffold(
   onNavigate: (NavKey) -> Unit,
   invoiceViewModel: InvoiceReviewViewModel,
+  localImportViewModel: LocalInvoiceImportViewModel,
 ) {
   var tab by rememberSaveable { mutableStateOf(HomeTab.INVOICE) }
   val context = LocalContext.current
+  val localImportState by localImportViewModel.state.collectAsStateWithLifecycle()
+
+  // 分享入口可能在当前 tab 不是发票时到达；导入流程一启动就切回发票 tab。
+  LaunchedEffect(localImportState !is LocalImportState.Idle) {
+    if (localImportState !is LocalImportState.Idle) tab = HomeTab.INVOICE
+  }
   val reimbursementViewModel: ReimbursementViewModel =
     viewModel(key = "reimbursement") { ReimbursementViewModel.from(context) }
   val recordsViewModel: RecordsViewModel =
@@ -112,6 +123,7 @@ fun HomeScaffold(
         HomeTab.INVOICE ->
           MainScreen(
             viewModel = invoiceViewModel,
+            importViewModel = localImportViewModel,
             onOpenSettings = { onNavigate(Settings) },
           )
         HomeTab.REIMBURSEMENT -> ReimbursementScreen(reimbursementViewModel)
