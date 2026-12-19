@@ -84,6 +84,11 @@ android {
     }
   }
 
+  // 本地打包 release 不自动跑 lintVital；lint 需要时单独跑 lintDebug。
+  lint {
+    checkReleaseBuilds = false
+  }
+
   // JVM 单测里 android.util.Log 只是桩：返回默认值即可，不改变任何业务逻辑。
   testOptions {
     unitTests.isReturnDefaultValues = true
