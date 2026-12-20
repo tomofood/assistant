@@ -21,3 +21,9 @@ key.properties
 /dist/
 *.keystore
 *.jks
+
+# 本地临时/资料目录，不推送
+.shots/
+.workbuddy/
+.餐饮发票/
+.发票/
