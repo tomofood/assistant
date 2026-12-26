@@ -97,6 +97,7 @@
 - 真机 HUAWEI E-AL00 / Android 10，IMAP 探针与全链路验证通过。
 - compileSdk/targetSdk 36、minSdk 24、desugaring、JDK 17；Gradle/AGP/Kotlin/KSP 与依赖版本以 `gradle/libs.versions.toml` 为准（须与 AGP/Kotlin 兼容）；`android` CLI 在 PATH；图标只用 `material-icons-core`。
 - 凭据 DataStore + Tink；BuildConfig 无 IMAP/微信字段；`local.properties` 只有 `sdk.dir`；版本号读根目录 `version.properties`（`versionCode` / `versionName`），对外发版必须递增并提交。
+- release 默认只打 arm64-v8a（`defaultConfig.ndk.abiFilters`），可用 `-PtargetAbi=<abi>` 覆盖；
 - release 开 R8 + 资源压缩；`proguard-rules.pro` 必须 keep `jakarta.mail.**` / `jakarta.activation.**` / `org.eclipse.angus.mail.**` —— Provider 按类名反射加载，改名后 **release 的 `Session.getStore("imaps")` 直接失败，debug 看不出**。
 - AGP 9.1.1（R8 9.1.x）对齐 Kotlin 2.3.20，不再降回 9.0.1（旧 R8 会反复报 Kotlin metadata 重写异常并拖慢 release）。本地 `assembleRelease` 已在 `lint { checkReleaseBuilds = false }` 跳过 lintVital；lint 按需单独跑 `lintDebug`。
 

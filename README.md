@@ -216,7 +216,7 @@ keyPassword=<口令>
 ./gradlew :app:assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ```
 
-本地只执行当前需要的具体任务：先用单测/debug 验证，定稿后只跑 `:app:assembleRelease`；不要 `clean`，不要一次构建全部变体/测试类型。release 已设 `lint { checkReleaseBuilds = false }` 跳过 `lintVitalRelease`，lint 需要时单独跑 `./gradlew lintDebug`。测试、真机 instrumentation 见 [AGENTS.md](AGENTS.md)「常用命令」。release 开 R8/资源压缩，是**通用 APK**（未按 ABI 拆分），约 8.4MB；AGP 9.1.1 对齐 Kotlin 2.3.20，避免旧 R8 的 Kotlin metadata 重写异常，R8 耗时仍受机器内存影响；对外发版**必须递增 versionCode**，否则覆盖安装被拒。版本号在根目录 `version.properties`，发版改 `versionCode` / `versionName` 并提交。
+本地只执行当前需要的具体任务：先用单测/debug 验证，定稿后只跑 `:app:assembleRelease`；不要 `clean`，不要一次构建全部变体/测试类型。release 已设 `lint { checkReleaseBuilds = false }` 跳过 `lintVitalRelease`，lint 需要时单独跑 `./gradlew lintDebug`。测试、真机 instrumentation 见 [AGENTS.md](AGENTS.md)「常用命令」。release 默认只打 `arm64-v8a`（真机架构，可用 `-PtargetAbi=<abi>` 覆盖），开 R8/资源压缩；AGP 9.1.1 对齐 Kotlin 2.3.20，避免旧 R8 的 Kotlin metadata 重写异常，R8 耗时仍受机器内存影响；对外发版**必须递增 versionCode**，否则覆盖安装被拒。版本号在根目录 `version.properties`，发版改 `versionCode` / `versionName` 并提交。
 
 ### 5.4 安装与转交
 

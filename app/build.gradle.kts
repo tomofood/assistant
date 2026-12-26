@@ -31,6 +31,10 @@ val appVersionCode = versionProperties.getProperty("versionCode")?.trim()?.toInt
 val appVersionName =
   versionProperties.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0"
 
+// 默认只打真机架构 arm64-v8a；可用 -PtargetAbi=<abi> 覆盖。
+val targetAbi =
+  providers.gradleProperty("targetAbi").orNull?.trim()?.takeIf { it.isNotEmpty() } ?: "arm64-v8a"
+
 android {
   namespace = "com.example.assistant"
   compileSdk = 36
@@ -40,6 +44,9 @@ android {
     targetSdk = 36
     versionCode = appVersionCode
     versionName = appVersionName
+    ndk {
+      abiFilters += targetAbi
+    }
   }
 
   signingConfigs {
