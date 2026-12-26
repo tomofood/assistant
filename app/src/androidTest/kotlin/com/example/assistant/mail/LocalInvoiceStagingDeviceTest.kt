@@ -8,8 +8,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.assistant.LocalImportIntentParser
+import com.example.assistant.invoice.InvoiceSourceType
 import com.example.assistant.invoice.RegressionSamples
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -60,6 +63,47 @@ class LocalInvoiceStagingDeviceTest {
       assertEquals(listOf("测试发票.pdf"), item.mail.attachments.map { it.fileName })
       assertTrue(item.mail.attachments.single().file.readBytes().contentEquals(sample.readBytes()))
       Log.i(TAG, "staged=1 warnings=${staged.warnings.size} amount=${item.preview.amountCents}")
+    } finally {
+      root.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun stageAndPlan_sameNamePdfAndOfd_pairIntoOneInvoice() {
+    assumeTrue(
+      "需要 -e assistant.local true",
+      InstrumentationRegistry.getArguments().getString("assistant.local") == "true",
+    )
+    val root = File(context.cacheDir, "local-pair-test-${System.currentTimeMillis()}").apply { mkdirs() }
+    val sourceDir = File(root, "source").apply { mkdirs() }
+    try {
+      val sample = RegressionSamples.file(context, RegressionSamples.CMAP_CONFLICT)
+      val pdf = File(sourceDir, "测试发票.pdf").apply { sample.copyTo(this, overwrite = true) }
+      val ofd = File(sourceDir, "测试发票.ofd")
+      ZipOutputStream(ofd.outputStream()).use { zip ->
+        zip.putNextEntry(ZipEntry("OFD.xml"))
+        zip.write("<ofd:OFD xmlns:ofd=\"http://www.ofdspec.org/2016\"><ofd:DocBody/></ofd:OFD>".toByteArray())
+        zip.closeEntry()
+      }
+
+      val sessionDir = File(root, "session").apply { mkdirs() }
+      val staged =
+        LocalInvoiceStager(context).stage(
+          sessionDir,
+          listOf(Uri.fromFile(pdf), Uri.fromFile(ofd)),
+        )
+      assertEquals(listOf("测试发票.pdf", "测试发票.ofd"), staged.files.map { it.fileName })
+
+      val plan = LocalInvoiceProcessor(context).plan(sessionDir, staged.files)
+      val item = plan.items.single()
+      assertEquals("测试发票.pdf", item.preview.fileName)
+      assertEquals(InvoiceSourceType.PDF_WITH_OFD, item.preview.sourceType)
+      assertEquals("测试发票.ofd", item.preview.parsedFrom)
+      assertEquals(
+        listOf("测试发票.pdf", "测试发票.ofd"),
+        item.mail.attachments.map { it.fileName },
+      )
+      Log.i(TAG, "paired attachments=${item.mail.attachments.map { it.fileName }}")
     } finally {
       root.deleteRecursively()
     }
